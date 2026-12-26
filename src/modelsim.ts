@@ -32,7 +32,7 @@ export class ModelSim {
   private near: Around | null = null;
   get around() { return this.near; }
   /** Voisins et relief : les calculs de lumière du ciel en dépendent. */
-  set around(a: Around | null) { if (a === this.near) return; this.near = a; this.skies.clear(); this.outSky = null; this.outMask = null; }
+  set around(a: Around | null) { if (a === this.near) return; this.near = a; this.skies.clear(); this.outSky = null; this.outMask = null; this.outLand = null; }
   constructor(root: THREE.Object3D) {
     root.updateMatrixWorld(true);
     const geos: THREE.BufferGeometry[] = [];
@@ -122,7 +122,7 @@ export class ModelSim {
     return (c: number) => { const p = this.pt(f, c, y); return !near?.(p[0], p[2], p[1]) && !this.blocked(...p, d); };
   }
   /** Ciel masqué par un voisin ou une montagne dans cette direction. */
-  private walled(p: [number, number, number], d: THREE.Vector3) { const l = Math.hypot(d.x, d.z); return !!this.near && l > 1e-6 && d.y / l < this.near.rise(p[0], p[2], p[1], d.x / l, d.z / l); }
+  private walled(p: [number, number, number], d: THREE.Vector3, ground = false) { const l = Math.hypot(d.x, d.z); return !!this.near && l > 1e-6 && d.y / l < (ground && this.near.land ? this.near.riseGround(p[0], p[2], d.x / l, d.z / l) : this.near.rise(p[0], p[2], p[1], d.x / l, d.z / l)); }
   instant(y: number, sun: Sun, north: number, base = this.empty(y)): Field {
     if (sun.alt <= 0) return base;
     const lit = this.litBy(base, y, sun, north);
@@ -169,7 +169,7 @@ export class ModelSim {
   }
 
   // ---- Dehors : le terrain autour du modèle, terrasses et auvents compris.
-  private out: Field | null = null; private outSky: Field | null = null; private outMask: Uint8Array | null = null;
+  private out: Field | null = null; private outSky: Field | null = null; private outMask: Uint8Array | null = null; private outLand: Float32Array | null = null;
   private outBase(): Field {
     if (!this.out) {
       const { min, max } = this.box, w = max.x - min.x + 2 * MARGIN, d = max.z - min.z + 2 * MARGIN, res = Math.max(0.2, Math.sqrt((w * d) / 40000)), nx = Math.ceil(w / res), ny = Math.ceil(d / res), n = nx * ny;
@@ -190,7 +190,9 @@ export class ModelSim {
       this.out = f;
     }
     const f = this.out, mask = (this.outMask ??= this.near ? f.mask.map((v, c) => { const [x, , z] = this.pt(f, c, 0); return v && !this.near!.built(x, z) ? 1 : 0; }) : f.mask);
-    return { ...f, mask, data: new Float32Array(f.data.length) };
+    // Autour du modèle, le sol suit le terrain ; sous lui, il garde ses propres terrasses.
+    const { min, max } = this.box, h = this.near?.land ? (this.outLand ??= f.h!.map((v, c) => { const [x, , z] = this.pt(f, c, 0); return x < min.x || x > max.x || z < min.z || z > max.z ? min.y + 0.03 + this.near!.groundAt(x, z) : v; })) : f.h;
+    return { ...f, h, mask, data: new Float32Array(f.data.length) };
   }
   outInstant(sun: Sun, north: number): Field { return this.instant(0, sun, north, this.outBase()); }
   outHours(day: DaySun, north: number, step: number): DayMaps {
@@ -201,7 +203,7 @@ export class ModelSim {
     if (!this.outSky) {
       const s = this.outBase(), dirs: { d: THREE.Vector3; w: number }[] = []; let tot = 0;
       for (let a = 0; a < 16; a++) for (let k = 0; k < 5; k++) { const al = ((k + 0.5) / 5) * (Math.PI / 2), th = ((a + (k % 2) / 2) / 16) * 2 * Math.PI, w = Math.sin(al) * Math.cos(al); tot += w; dirs.push({ d: new THREE.Vector3(Math.sin(th) * Math.cos(al), Math.sin(al), Math.cos(th) * Math.cos(al)), w }); }
-      for (let c = 0; c < s.data.length; c++) if (s.mask[c]) { const p = this.pt(s, c, 0); let v = 0; for (const { d, w } of dirs) if (!this.walled(p, d) && !this.blocked(...p, d)) v += w; s.data[c] = v / tot; }
+      for (let c = 0; c < s.data.length; c++) if (s.mask[c]) { const p = this.pt(s, c, 0); let v = 0; for (const { d, w } of dirs) if (!this.walled(p, d, true) && !this.blocked(...p, d)) v += w; s.data[c] = v / tot; }
       this.outSky = s;
     }
     return lightOn(this.outInstant(sun, north), this.outSky, sun, sky);

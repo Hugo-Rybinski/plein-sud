@@ -6,7 +6,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { ModelSim, isGlass } from './modelsim';
 import type { Sun } from './sun';
 import { L, Notice, compass } from './i18n';
-import type { Solid } from './near';
+import { LAND_N, REACH, type Solid } from './near';
 
 export type UpAxis = 'y' | 'z';
 
@@ -23,7 +23,8 @@ export class View3D {
   private box = new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(10, 2.5, 8));
   model: ModelSim | null = null;
   private outer: THREE.Mesh | null = null; private outerShape: { f: Field; geo: THREE.BufferGeometry } | null = null;
-  private mapMesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial> | null = null;
+  private mapMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
+  private land: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
   private near: THREE.Group | null = null; private trees: THREE.Group | null = null;
   private pending = false; private roof: THREE.Mesh | null = null; private roofOn = false;
 
@@ -39,7 +40,7 @@ export class View3D {
     this.ground.receiveShadow = true; this.ground.renderOrder = -2;
     this.scene.add(this.light, this.light.target, this.hemi, this.house, this.holder, this.sunG, this.ground, this.outlines, this.pen);
     this.ctl = new OrbitControls(this.cam, this.renderer.domElement);
-    this.ctl.maxPolarAngle = Math.PI * 0.495; this.ctl.addEventListener('change', () => this.render());
+    this.ctl.maxPolarAngle = Math.PI * 0.495; this.ctl.addEventListener('change', () => { this.surface(); this.render(); });
     new ResizeObserver(() => this.resize()).observe(host);
     const el = this.renderer.domElement;
     el.addEventListener('pointerdown', (e) => { this.press = e.button === 0 && e.isPrimary ? { x: e.clientX, y: e.clientY } : null; });
@@ -91,18 +92,45 @@ export class View3D {
 
   dolly(f: number) { this.cam.position.sub(this.ctl.target).divideScalar(f).add(this.ctl.target); this.ctl.update(); this.render(); }
 
+  /** Hauteur du terrain plat, qui sert aussi de niveau zéro au terrain en relief. */
+  private level = -0.03;
+  /** Terrain en relief autour du point (x, z), ou null pour un sol plat. Le grand disque passe alors dessous, en arrière-plan. */
+  setLand(h: Float32Array | null, x = 0, z = 0, north = 0, lift: (x: number, z: number) => number = () => 0) {
+    // La carte épouse le terrain : elle est à reposer s'il change.
+    if (this.land || h) this.dropMap();
+    if (this.land) { this.scene.remove(this.land); this.land.geometry.dispose(); this.land.material.dispose(); this.land = null; }
+    if (h) {
+      const geo = new THREE.PlaneGeometry(2 * REACH, 2 * REACH, LAND_N - 1, LAND_N - 1).rotateX(-Math.PI / 2), pos = geo.attributes.position; for (let c = 0; c < h.length; c++) pos.setY(c, h[c]);
+      geo.computeVertexNormals();
+      // Repoussé d'un rien en profondeur, pour que les cartes de soleil posées dessus restent visibles.
+      this.land = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#c3cfba', roughness: 1, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 4 }));
+      this.land.receiveShadow = this.land.castShadow = true; this.land.position.set(x, this.level, z); this.land.rotation.y = (-north * Math.PI) / 180; this.scene.add(this.land);
+    }
+    this.lift = lift; this.settle(h ? Math.min(...h) : 0); this.surface(); this.render();
+  }
+  private low = 0; private lift: (x: number, z: number) => number = () => 0;
+  /** Garde la caméra au-dessus du terrain, sinon on passe sous la montagne en tournant. */
+  private surface() {
+    if (!this.land) return;
+    const c = this.cam.position, y = this.level + this.lift(c.x, c.z) + 2;
+    if (c.y < y - 0.01) { c.y = y; this.ctl.update(); }
+  }
+  private settle(low = this.low) { this.low = low; this.ground.position.y = this.level + (this.land ? low - 0.5 : 0); if (this.land) this.land.position.y = this.level; }
   /** Pose la carte au sol, centrée sur le point (x, z) et tournée vers le nord. À rappeler quand le dessin de la carte change. */
   setMap(canvas: HTMLCanvasElement | null, half = 0, x = 0, z = 0, north = 0) {
-    if (!canvas) { if (this.mapMesh) { this.scene.remove(this.mapMesh); this.mapMesh.geometry.dispose(); this.mapMesh.material.map?.dispose(); this.mapMesh.material.dispose(); this.mapMesh = null; this.render(); } return; }
+    if (this.land) this.land.material.color.set(canvas ? '#ffffff' : '#c3cfba');
+    if (!canvas) { this.dropMap(); this.render(); return; }
     if (!this.mapMesh) {
       const tex = new THREE.CanvasTexture(canvas); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
-      this.mapMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: tex, roughness: 1, depthWrite: false }));
-      this.mapMesh.receiveShadow = true; this.mapMesh.renderOrder = -1; this.scene.add(this.mapMesh);
+      this.mapMesh = new THREE.Mesh(this.land ? this.land.geometry.clone() : new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: tex, roughness: 1, depthWrite: false, ...(this.land ? { polygonOffset: true, polygonOffsetFactor: 0.75, polygonOffsetUnits: 2 } : {}) }));
+      // Sur un terrain en relief, la carte se peint juste après lui.
+      this.mapMesh.receiveShadow = true; this.mapMesh.renderOrder = this.land ? 1 : -1; this.scene.add(this.mapMesh);
     }
-    this.mapMesh.scale.set(half * 2, 1, half * 2); this.mapMesh.rotation.y = (-north * Math.PI) / 180;
-    this.mapMesh.position.set(x, this.ground.position.y + 0.008, z); this.mapMesh.material.map!.needsUpdate = true;
+    if (this.land) this.mapMesh.scale.setScalar(1); else this.mapMesh.scale.set(half * 2, 1, half * 2); this.mapMesh.rotation.y = (-north * Math.PI) / 180;
+    this.mapMesh.position.set(x, this.level + 0.008, z); this.mapMesh.material.map!.needsUpdate = true;
     this.render();
   }
+  private dropMap() { const m = this.mapMesh; if (!m) return; this.scene.remove(m); m.geometry.dispose(); m.material.map?.dispose(); m.material.dispose(); this.mapMesh = null; }
   /** Volumes des bâtiments voisins, translucides pour ne pas cacher la maison. */
   setNear(solids: Solid[] | null, x = 0, z = 0, north = 0) {
     if (this.near) { this.scene.remove(this.near); clear(this.near); this.near = null; }
@@ -113,16 +141,16 @@ export class View3D {
         const path = s.rings.map((q) => q.map(([a, b]) => new THREE.Vector2(a, b))), outer = path.filter((q) => !path.some((o) => o !== q && within(q[0], o)));
         for (const o of outer) {
           const shape = new THREE.Shape(o); shape.holes.push(...path.filter((q) => q !== o && within(q[0], o)).map((q) => new THREE.Path(q)));
-          const low = Math.min(0, s.base), geo = new THREE.ExtrudeGeometry(shape, { depth: Math.max(0.1, s.top - low), bevelEnabled: false }); geo.rotateX(Math.PI / 2); geo.translate(0, s.top, 0); geos.push(geo);
+          const low = this.land ? s.base - 8 : Math.min(0, s.base), geo = new THREE.ExtrudeGeometry(shape, { depth: Math.max(0.1, s.top - low), bevelEnabled: false }); geo.rotateX(Math.PI / 2); geo.translate(0, s.top, 0); geos.push(geo);
         }
       }
       const m = new THREE.Mesh(mergeGeometries(geos), new THREE.MeshStandardMaterial({ color: '#b9c2cf', roughness: 1, transparent: true, opacity: 0.45, depthWrite: false })); geos.forEach((q) => q.dispose());
-      m.castShadow = true; m.renderOrder = 5; g.add(m); g.position.set(x, this.ground.position.y, z); g.rotation.y = (-north * Math.PI) / 180; this.scene.add(g);
+      m.castShadow = true; m.renderOrder = 5; g.add(m); g.position.set(x, this.level, z); g.rotation.y = (-north * Math.PI) / 180; this.scene.add(g);
     }
     this.render();
   }
   /** Arbres du pinceau ; (x, z) décale le plan dans la scène. */
-  setTrees(forest: Grove[], x = 0, z = 0) {
+  setTrees(forest: Grove[], x = 0, z = 0, lift: (x: number, y: number) => number = () => 0) {
     if (this.trees) { this.scene.remove(this.trees); clear(this.trees); this.trees = null; }
     if (forest.length) {
       // Chaque bouquet se compose de houppiers serrés, disposés en spirale pour remplir le disque.
@@ -130,14 +158,14 @@ export class View3D {
       for (const g of forest) {
         const c = Math.max(0.4, Math.min(g.r, g.h * 0.3, 4)), n = Math.min(40, Math.max(1, Math.round((g.r / c) ** 2 * 1.3)));
         for (let k = 0; k < n; k++) {
-          const d = n === 1 ? 0 : (g.r - c * 0.8) * Math.sqrt((k + 0.5) / n), a = k * 2.4 + g.x, px = g.x + x + Math.cos(a) * d, pz = g.y + z + Math.sin(a) * d;
-          at.push(new THREE.Matrix4().compose(new THREE.Vector3(px, g.h * 0.58, pz), q, new THREE.Vector3(c, g.h * 0.42, c)));
-          foot.push(new THREE.Matrix4().compose(new THREE.Vector3(px, g.h * 0.15, pz), q, new THREE.Vector3(c * 0.12, g.h * 0.3, c * 0.12)));
+          const d = n === 1 ? 0 : (g.r - c * 0.8) * Math.sqrt((k + 0.5) / n), a = k * 2.4 + g.x, px = g.x + x + Math.cos(a) * d, pz = g.y + z + Math.sin(a) * d, up = lift(px, pz);
+          at.push(new THREE.Matrix4().compose(new THREE.Vector3(px, up + g.h * 0.58, pz), q, new THREE.Vector3(c, g.h * 0.42, c)));
+          foot.push(new THREE.Matrix4().compose(new THREE.Vector3(px, up + g.h * 0.15, pz), q, new THREE.Vector3(c * 0.12, g.h * 0.3, c * 0.12)));
         }
       }
       const make = (geo: THREE.BufferGeometry, color: string, m: THREE.Matrix4[]) => { const i = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 1, flatShading: true }), m.length); m.forEach((v, k) => i.setMatrixAt(k, v)); i.castShadow = i.receiveShadow = true; i.frustumCulled = false; return i; };
       this.trees = new THREE.Group(); this.trees.add(make(new THREE.IcosahedronGeometry(1, 1), '#5f8f5a', at), make(new THREE.CylinderGeometry(1, 1, 1, 6), '#7a5c43', foot));
-      this.trees.position.y = this.ground.position.y; this.scene.add(this.trees);
+      this.trees.position.y = this.level; this.scene.add(this.trees);
     }
     this.render();
   }
@@ -201,7 +229,7 @@ export class View3D {
       }
     }
     if (!this.raw) { this.box.makeEmpty(); for (const w of p.walls) if (w.kind !== 'obstacle') { this.box.expandByPoint(new THREE.Vector3(w.ax, 0, w.ay)); this.box.expandByPoint(new THREE.Vector3(w.bx, H, w.by)); } if (this.box.isEmpty()) this.box.set(new THREE.Vector3(0, 0, 0), new THREE.Vector3(10, 2.5, 8)); }
-    this.ground.position.y = -Math.max(0.03, p.elevation);
+    this.level = -Math.max(0.03, p.elevation); this.settle();
     this.render();
   }
 
@@ -223,7 +251,7 @@ export class View3D {
     this.holder.add(wrap);
     this.model = new ModelSim(this.holder);
     this.raw!.traverse((m) => { const q = m as THREE.Mesh; if (!q.isMesh) return; const mats = Array.isArray(q.material) ? q.material : [q.material]; q.castShadow = !(mats.every(isGlass) || /glass|glazing|verre|vitre|vitrage/i.test(q.name)); q.receiveShadow = true; mats.forEach((k) => { k.side = THREE.DoubleSide; k.shadowSide = THREE.DoubleSide; }); });
-    this.box.copy(this.model.box); this.ground.position.y = -0.02;
+    this.box.copy(this.model.box); this.level = -0.02; this.settle();
     return this.box;
   }
   /** Surface du terrain, qui épouse les terrasses et les marches d'un modèle importé. */
@@ -259,7 +287,7 @@ export class View3D {
     const c = this.box.getCenter(new THREE.Vector3()), r = Math.max(3, this.box.getSize(new THREE.Vector3()).length() / 2 + 0.5), up = sun.alt > 0 && !hidden, d = ModelSim.dir(sun, p.north);
     const s = Math.max(0, Math.sin(sun.alt)), low = Math.max(0, 1 - s / 0.35);
     // Avec des voisins, l'ombre se calcule sur un plus grand carré, et de plus loin.
-    const far = Math.max(this.near || this.trees ? 300 : 60, r * 3), wide = this.near || this.trees ? r + 45 : r;
+    const far = Math.max(this.near || this.trees || this.land ? 300 : 60, r * 3), wide = this.near || this.trees || this.land ? r + 45 : r;
     this.light.position.copy(c).addScaledVector(d, far); this.light.target.position.copy(c);
     const sc = this.light.shadow.camera; sc.left = sc.bottom = -wide; sc.right = sc.top = wide; sc.near = 0.5; /* L'ombre s'étire quand le soleil est bas. */ sc.far = far + Math.max(r * 2, Math.min(80, (this.box.getSize(new THREE.Vector3()).y + 1) / Math.max(0.05, Math.sin(sun.alt)))) + (wide - r);
     this.light.shadow.bias = -0.03 / (sc.far - sc.near); sc.updateProjectionMatrix();
@@ -272,16 +300,16 @@ export class View3D {
     const R = r * 1.45, at = (q: Sun) => c.clone().setY(0).addScaledVector(ModelSim.dir(q, p.north), R);
     if (path.length > 1) this.sunG.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(path.map(at)), 80, r * 0.009, 6), new THREE.MeshBasicMaterial({ color: '#f0a020' })));
     if (up) { const m = new THREE.Mesh(new THREE.SphereGeometry(r * 0.055, 24, 16), new THREE.MeshBasicMaterial({ color: '#ffb629' })); m.position.copy(at(sun)); this.sunG.add(m); }
-    compass().forEach((t, i) => { const [dx, dz] = planDir((i * Math.PI) / 2, p.north), l = letter(t, i ? '#33415c' : '#b3261e'); l.position.set(c.x + dx * R, this.ground.position.y + r * 0.08, c.z + dz * R); l.scale.setScalar(r * 0.17); this.sunG.add(l); });
+    compass().forEach((t, i) => { const [dx, dz] = planDir((i * Math.PI) / 2, p.north), l = letter(t, i ? '#33415c' : '#b3261e'); l.position.set(c.x + dx * R, this.level + r * 0.08, c.z + dz * R); l.scale.setScalar(r * 0.17); this.sunG.add(l); });
     if (gridY !== null) this.sunG.add(northGrid(R * 0.97, p.north, c.x, gridY + 0.025, c.z));
     if (this.overlay) { this.scene.remove(this.overlay); const m = this.overlay.material as THREE.MeshBasicMaterial; m.map?.dispose(); m.dispose(); this.overlay.geometry.dispose(); this.overlay = null; }
     if (this.outer) { this.scene.remove(this.outer); const m = this.outer.material as THREE.MeshBasicMaterial; m.map?.dispose(); m.dispose(); this.outer = null; }
-    if (this.mapMesh) this.mapMesh.position.y = this.ground.position.y + 0.008;
+    if (this.mapMesh) this.mapMesh.position.y = this.level + 0.008;
     // En mode Soleil, les vraies ombres de la scène suffisent.
     if (outer && flat) {
       const tex = new THREE.CanvasTexture(outer.canvas); tex.colorSpace = THREE.SRGBColorSpace;
       this.outer = new THREE.Mesh(this.terrain(outer.field), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, opacity: this.mapMesh ? 0.65 : 0.85 }));
-      if (!outer.field.h) this.outer.position.y = this.ground.position.y + 0.02;
+      if (!outer.field.h) this.outer.position.y = this.level + 0.02; else if (this.land) { this.outer.position.y = 0.02; this.outer.renderOrder = 2; }
       this.scene.add(this.outer);
     }
     if (ov) {

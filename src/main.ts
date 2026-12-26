@@ -3,7 +3,7 @@ import { type DayMaps, type Field, PERIODS, type Room, type Scene, type Span, MA
 import { type DaySun, type Sun, dayPosition, daySun, isDst, minuteAt, timezone } from './sun';
 import { Editor, type Selection, type Tool, fmt, isField } from './editor';
 import { type Mode, PERIOD_RGB, SUN_RGB, cssRamp, paintField, paintOutdoor, scale, setOutdoorScale } from './colors';
-import { Around, EMPTY_SITE, type Site, fetchSite, offset } from './near';
+import { Around, EMPTY_SITE, REACH, type Site, fetchSite, offset } from './near';
 import { type Geo, mapPatch, moved, onTile, onTileFailure, resetTiles } from './osm';
 import { L, Notice, dayMonth, heading, lang, type Lang, monthName, setLang, translatePage } from './i18n';
 import { drawContours, onHeightFailure, retryHeights } from './terrain';
@@ -27,6 +27,7 @@ let mode: Mode = 'instant', tab: 'plan' | '3d' = 'plan', roomSel: string | null 
 let grid = false, turned = 0, outdoor = true, mapOn = localStorage.getItem('plein-sud-carte') === '1';
 let contours = localStorage.getItem('plein-sud-courbes') === '1';
 const brush = { r: 3, h: 12, erase: false };
+let reliefOn = localStorage.getItem('plein-sud-relief') === '1';
 let nearOn = localStorage.getItem('plein-sud-voisins') === '1', site: Site | null = null, around: Around | null = null, aroundKey = '';
 let outF: DayMaps | null = null, outer: { canvas: HTMLCanvasElement; field: Field } | null = null;
 let hoursF: DayMaps | null = null, skyF: Field | null = null, spans: Span[][] = [], year: number[][] | null = null, roomLux: number[] = [];
@@ -411,7 +412,7 @@ function syncForm() {
   $('#plan-box').hidden = !p.plan; if (p.plan) inp('opacity').value = String(p.plan.opacity);
   $('#model-box').hidden = !model; $('#aim-box').hidden = !!model; $('#zone').hidden = !model || tab !== '3d'; $('#tools').hidden = tab !== 'plan'; $('#zoom').hidden = false;
   levelBar();
-  $('#osm').hidden = !mapOn && !nearOn; $('#contours').hidden = !mapOn; $('#contours').setAttribute('aria-pressed', String(contours)); $('#dem').hidden = !(mapOn && contours) && !nearOn; $('#near').setAttribute('aria-pressed', String(nearOn)); nearNote(); $('#map').setAttribute('aria-pressed', String(mapOn)); $('[data-tool=map]').hidden = !mapOn;
+  $('#osm').hidden = !mapOn && !nearOn; $('#contours').hidden = !mapOn; $('#contours').setAttribute('aria-pressed', String(contours)); $('#dem').hidden = !(mapOn && contours) && !nearOn && !reliefOn; $('#relief').setAttribute('aria-pressed', String(reliefOn)); $('#near').setAttribute('aria-pressed', String(nearOn)); nearNote(); $('#map').setAttribute('aria-pressed', String(mapOn)); $('[data-tool=map]').hidden = !mapOn;
   const seasons = L('Printemps Été Automne Hiver', 'Spring Summer Autumn Winter').split(' '), y = p.date.slice(0, 4), S = p.lat >= 0 ? seasons : [...seasons.slice(2), ...seasons.slice(0, 2)], n365 = yearDays();
   inp('doy').max = String(n365); inp('doy').value = String(doy());
   const label = dayMonth(p.date);
@@ -451,13 +452,14 @@ let nearState = () => '';
 /** Remet les alentours en place quand la maison, son orientation ou sa position ont changé. */
 function placeAround() {
   let next: Around | null = around, key = '';
-  const land = nearOn && site ? site : p.forest.length ? EMPTY_SITE : null;
+  // Chaque option ne prend que sa part de ce qui a été téléchargé.
+  const land: Site | null = site && (nearOn || reliefOn) ? { ...site, ...(nearOn ? {} : { buildings: [], horizon: [] }) } : p.forest.length ? EMPTY_SITE : null;
   if (land) {
     const foot: [number, number][] = [], b = model && view?.model ? view.model.box : null;
     if (b) { for (let i = 0; i < 14; i++) for (let j = 0; j < 14; j++) foot.push([b.min.x + ((i + 0.5) / 14) * (b.max.x - b.min.x), b.min.z + ((j + 0.5) / 14) * (b.max.z - b.min.z)]); }
     else for (const q of buildScene(p)?.rooms ?? []) for (let i = 0; i < q.samples.length; i += 4) foot.push([q.samples[i], q.samples[i + 1]]);
-    const o = anchor(), at = b ? { x: 0, y: 0 } : o, trees = b ? p.forest.map((g) => ({ ...g, x: g.x - o.x, y: g.y - o.y })) : p.forest, frame = { ...at, north: p.north, ground: b ? 0 : -p.elevation, foot, trees };
-    key = JSON.stringify([p.lat, p.lon, land.lat, land.lon, land.buildings.length, land.altitude, frame]);
+    const o = anchor(), at = b ? { x: 0, y: 0 } : o, trees = b ? p.forest.map((g) => ({ ...g, x: g.x - o.x, y: g.y - o.y })) : p.forest, frame = { ...at, north: p.north, ground: b ? 0 : -p.elevation, foot, trees, relief: reliefOn };
+    key = JSON.stringify([p.lat, p.lon, land.lat, land.lon, land.buildings.length, land.altitude, land.horizon.length, !!land.land, frame]);
     if (key !== aroundKey) { next = new Around(land, p, frame, MARGIN); aroundAt = { lat: p.lat, lon: p.lon }; }
   } else next = null;
   if (key === aroundKey) { if (view?.model) view.model.around = model ? around : null; return; }
@@ -465,38 +467,52 @@ function placeAround() {
   if (view?.model) view.model.around = model ? around : null;
   drawNear(); nearNote();
 }
-function drawNear() { const a = model ? { x: 0, y: 0 } : anchor(); view?.setNear(around?.solids ?? null, a.x, a.y, p.north); const o = anchor(); view?.setTrees(p.forest, a.x - o.x, a.y - o.y); }
+function drawNear() { const a = model ? { x: 0, y: 0 } : anchor(); view?.setLand(around?.land ?? null, a.x, a.y, p.north, (x, y) => around?.groundAt(x, y) ?? 0); groundMap(); view?.setNear(around?.solids ?? null, a.x, a.y, p.north); const o = anchor(); view?.setTrees(p.forest, a.x - o.x, a.y - o.y, (x, y) => around?.groundAt(x, y) ?? 0); }
 function horizonNote(alt: number, top: number, az: number, lost: number) {
   const a = fmt(alt), t = fmt(top, 1), way = heading(az);
   return L(`Altitude ${a} m. L'horizon monte jusqu'à ${t}° ${way} : à cette date, le relief retire ${lost ? `${lost} min` : 'moins de 2 min'} de soleil.`, `Elevation ${a} m. The horizon rises to ${t}° ${way}: on this date, terrain takes away ${lost ? `${lost} min` : 'less than 2 min'} of sun.`);
 }
 /** Dit ce qui a été trouvé, et surtout ce que cela change. */
 function nearNote() {
-  const el = $('#near-note'); $('#near-box').hidden = !nearOn;
+  const el = $('#near-note'); $('#near-box').hidden = !nearOn && !reliefOn;
   if (!around || !site) { el.textContent = nearState(); return; }
   const n = around.solids.length, g = around.solids.filter((v) => v.guess).length, hz = around.site.horizon, top = hz.length ? Math.max(...hz) : 0, lost = around.lostMinutes(day), out = [];
   if (n) out.push(L(`${n} bâtiments à moins de 200 m.`, `${n} buildings within 200 m.`) + (g ? L(` ${g} n'ont pas de hauteur dans OpenStreetMap : ils comptent pour ${fmt(around.site.typical)} m.`, ` ${g} have no height in OpenStreetMap and are counted as ${fmt(around.site.typical)} m tall.`) : ''));
   if (hz.length) out.push(horizonNote(around.site.altitude ?? 0, (top * 180) / Math.PI, hz.indexOf(top) * 2, lost));
+  if (around.land) { const [lo, hi] = groundRange(); out.push(L(`À moins de 30 m de la maison, le sol va de ${signed(lo)} à ${signed(hi)} m par rapport à elle.`, `Within 30 m, the ground ranges from ${signed(lo)} to ${signed(hi)} m relative to the house.`)); }
   el.textContent = [...out, nearState()].filter(Boolean).join(' ');
 }
+const signed = (v: number) => { const t = fmt(Math.abs(v), 1); return `${/[1-9]/.test(t) ? (v < 0 ? '−' : '+') : ''}${t}`; };
+/** Point le plus bas et le plus haut du sol étudié autour de la maison. */
+function groundRange(): [number, number] {
+  const o = model ? { x: 0, y: 0 } : anchor(); let lo = 0, hi = 0;
+  for (let r = 2; r <= 30; r += 2) for (let a = 0; a < 24; a++) { const h = around!.groundAt(o.x + r * Math.cos((a * Math.PI) / 12), o.y + r * Math.sin((a * Math.PI) / 12)); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+  return [lo, hi];
+}
 async function loadSite() {
-  if (!nearOn) return;
+  if (!nearOn && !reliefOn) return;
   if (!site) { try { site = JSON.parse(localStorage.getItem(SITE) ?? 'null') as Site | null; } catch { site = null; } }
   // Un petit ajustement de position ne justifie pas un nouveau téléchargement.
-  if (site && Math.hypot(...offset(site, p)) < 40) { geometry(true); return; }
-  const id = ++siteAsk; site = null; nearState = () => L('Recherche des bâtiments et du relief…', 'Looking up buildings and terrain…'); geometry(true); nearNote();
+  // Un petit déplacement garde les bâtiments, mais le terrain proche doit rester centré sur la maison.
+  const old = site && Math.hypot(...offset(site, p)) < 40 ? site : null, want = { buildings: nearOn && !old?.listed, relief: !old?.land || (reliefOn && Math.hypot(...offset(old, p)) > 0.5) };
+  if (old && !want.buildings && !want.relief) { nearState = () => ''; geometry(true); return; }
+  const id = ++siteAsk, at = { lat: p.lat, lon: p.lon }; site = null; nearState = () => L('Recherche des bâtiments et du relief…', 'Looking up buildings and terrain…'); geometry(true); nearNote();
   try {
-    const got = await fetchSite({ lat: p.lat, lon: p.lon });
-    if (id !== siteAsk || !nearOn) return;
+    const got = await fetchSite(at, want, old ? { ...old, ...at } : undefined);
+    if (id !== siteAsk || (!nearOn && !reliefOn)) return;
     site = got.site; nearState = () => (got.missing.length ? L(`Non reçu : ${got.missing.map((m) => (m === 'relief' ? 'le relief' : 'les bâtiments voisins')).join(' et ')}. Désactivez puis réactivez pour réessayer.`, `Not received: ${got.missing.map((m) => (m === 'relief' ? 'terrain' : 'nearby buildings')).join(' and ')}. Turn it off and on again to retry.`) : '');
     // Une réponse incomplète n'est pas gardée, pour être redemandée la prochaine fois.
     if (!got.missing.length) try { localStorage.setItem(SITE, JSON.stringify(site)); } catch { /* stockage plein : on retéléchargera */ }
-  } catch { if (id !== siteAsk) return; nearState = () => L('Les bâtiments et le relief n\'ont pas pu être chargés. Vérifiez la connexion, puis réactivez.', 'Buildings and terrain could not be loaded. Check your connection, then turn this on again.'); }
+  } catch { if (id !== siteAsk) return; site = old; nearState = () => L('Les bâtiments et le relief n\'ont pas pu être chargés. Vérifiez la connexion, puis réactivez.', 'Buildings and terrain could not be loaded. Check your connection, then turn this on again.'); }
   geometry(true); nearNote();
 }
 $('#near').addEventListener('click', () => {
   nearOn = !nearOn; localStorage.setItem('plein-sud-voisins', nearOn ? '1' : '0'); siteAsk++; nearState = () => '';
-  if (nearOn) { p.anchor ??= anchor(); persist(); if (site && !(site.buildings.length && site.horizon.length)) site = null; syncForm(); void loadSite(); } else { syncForm(); geometry(true); }
+  if (nearOn) { p.anchor ??= anchor(); persist(); syncForm(); void loadSite(); } else { syncForm(); geometry(true); }
+});
+$('#relief').addEventListener('click', () => {
+  reliefOn = !reliefOn; localStorage.setItem('plein-sud-relief', reliefOn ? '1' : '0'); siteAsk++; nearState = () => '';
+  if (reliefOn) { p.anchor ??= anchor(); persist(); syncForm(); void loadSite(); } else { syncForm(); geometry(true); }
 });
 /** Point du plan placé aux coordonnées GPS. */
 function anchor() {
@@ -513,7 +529,7 @@ function groundMap() {
   if (!view) return;
   if (!mapOn) { view.setMap(null); return; }
   clearTimeout(patchT);
-  patchT = window.setTimeout(() => { if (!view || !mapOn || tab !== '3d') return; const a = model ? { x: 0, y: 0 } : anchor(); mapPatch(patch, p as Geo, 120, contours ? (c, seen, px) => drawContours(c, p, seen, px, 3) : undefined); view.setMap(patch, 120, a.x, a.y, p.north); }, 60);
+  patchT = window.setTimeout(() => { if (!view || !mapOn || tab !== '3d') return; const a = model ? { x: 0, y: 0 } : anchor(), half = around?.land ? REACH : 120; mapPatch(patch, p as Geo, half, contours ? (c, seen, px) => drawContours(c, p, seen, px, around?.land ? 2 : 3) : undefined); view.setMap(patch, half, a.x, a.y, p.north); }, 60);
 }
 onTile(() => { if (!mapOn) return; if (tab === '3d') groundMap(); else editor.draw(); });
 onTileFailure(() => toast(L('La carte OpenStreetMap ne répond pas. Vérifiez la connexion, puis réactivez la carte.', 'The OpenStreetMap map is not responding. Check your connection, then turn the map on again.')));
@@ -710,7 +726,7 @@ onFile('f-plan', async (f) => {
   p.plan = { ...im, scale: 12 / im.w, x: 0, y: 0, opacity: 0.6 };
   await setTab('plan'); all(true); editor.setTool('scale');
 });
-onFile('f-open', async (f) => { let raw: unknown; try { raw = JSON.parse(await f.text()); } catch { throw new Notice(L('Ce fichier ne contient pas de projet.', 'This file does not contain a project.')); } const q = parseProject(raw); dropModel(); p = q; undo.length = 0; $<HTMLButtonElement>('#undo').disabled = true; editor.select(null); if (nearOn || mapOn) p.anchor ??= anchor(); all(true); void loadSite(); });
+onFile('f-open', async (f) => { let raw: unknown; try { raw = JSON.parse(await f.text()); } catch { throw new Notice(L('Ce fichier ne contient pas de projet.', 'This file does not contain a project.')); } const q = parseProject(raw); dropModel(); p = q; undo.length = 0; $<HTMLButtonElement>('#undo').disabled = true; editor.select(null); if (nearOn || mapOn || reliefOn) p.anchor ??= anchor(); all(true); void loadSite(); });
 onFile('f-model', async (f) => {
   const v = await getView();
   await v.load(f);
@@ -775,6 +791,6 @@ $('#lang').addEventListener('click', (e) => {
 $<HTMLButtonElement>('#undo').disabled = true;
 relabel();
 setOutdoorScale(outdoor);
-if (mapOn || nearOn) p.anchor ??= anchor();
+if (mapOn || nearOn || reliefOn) p.anchor ??= anchor();
 all(true);
 void loadSite();

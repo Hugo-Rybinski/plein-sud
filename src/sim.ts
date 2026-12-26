@@ -331,7 +331,7 @@ export const spanHours = (sp: Span[]) => sp.reduce((a, b) => a + b.to - b.from, 
 // ---- Dehors : la maison est un volume plein qui porte son ombre sur le terrain.
 
 /** Tangente de la hauteur au-dessus de laquelle le ciel est dégagé dans cette direction. */
-function skyline(s: Scene, x: number, y: number, dx: number, dy: number): number {
+function skyline(s: Scene, x: number, y: number, dx: number, dy: number, z: number): number {
   let best = 0;
   for (const w of s.walls) {
     const den = -dx * w.uy + dy * w.ux;
@@ -342,27 +342,29 @@ function skyline(s: Scene, x: number, y: number, dx: number, dy: number): number
     if (pos < -w.half || pos > w.len + w.half) continue;
     const top = w.wall.kind === 'obstacle' ? w.top : w.top + ROOF;
     // La face la plus proche du point fait l'ombre la plus haute.
-    best = Math.max(best, (top - s.ground) / Math.max(0.01, t - w.half / Math.abs(den)));
+    best = Math.max(best, (top - z) / Math.max(0.01, t - w.half / Math.abs(den)));
   }
   return best;
 }
 /** Balcons, casquettes et débords au-dessus des ouvertures : ils ombragent la terrasse sans cacher l'horizon. */
-function underOverhang(s: Scene, x: number, y: number, dx: number, dy: number, tan: number): boolean {
+function underOverhang(s: Scene, x: number, y: number, dx: number, dy: number, tan: number, z: number): boolean {
   for (const w of s.walls) for (const o of w.ops) {
-    if (!o.over || !o.side || o.hi <= s.ground) continue;
-    const t = (o.hi - s.ground) / tan, px = x + dx * t - w.ax, py = y + dy * t - w.ay, along = px * w.ux + py * w.uy, off = (-px * w.uy + py * w.ux) * o.side;
+    if (!o.over || !o.side || o.hi <= z) continue;
+    const t = (o.hi - z) / tan, px = x + dx * t - w.ax, py = y + dy * t - w.ay, along = px * w.ux + py * w.uy, off = (-px * w.uy + py * w.ux) * o.side;
     if (along >= o.a - 0.5 && along <= o.b + 0.5 && off >= 0 && off <= w.half + o.over) return true;
   }
   return false;
 }
-export function sunOutside(s: Scene, x: number, y: number, sun: Sun): boolean {
+/** Hauteur du sol extérieur, qui suit le terrain s'il est en relief. */
+const groundAt = (s: Scene, x: number, y: number) => s.ground + (s.around?.groundAt(x, y) ?? 0);
+export function sunOutside(s: Scene, x: number, y: number, sun: Sun, z = groundAt(s, x, y)): boolean {
   if (sun.alt <= 0) return false;
   const [dx, dy] = planDir(sun.az, s.north), tan = Math.tan(sun.alt);
-  if (s.around?.blocks(sun)?.(x, y, s.ground)) return false;
+  if (s.around?.blocks(sun)?.(x, y, z)) return false;
   // Loin de la maison, la plupart des rayons passent à côté ou au-dessus : inutile d'examiner chaque mur.
   const b = s.bound, u = b.x - x, v = b.y - y, t = u * dx + v * dy;
-  if (t < -b.r || Math.abs(u * dy - v * dx) > b.r || (t - b.r) * tan > b.top - s.ground) return true;
-  return tan > skyline(s, x, y, dx, dy) && !underOverhang(s, x, y, dx, dy, tan);
+  if (t < -b.r || Math.abs(u * dy - v * dx) > b.r || (t - b.r) * tan > b.top - z) return true;
+  return tan > skyline(s, x, y, dx, dy, z) && !underOverhang(s, x, y, dx, dy, tan, z);
 }
 
 const outBases = new WeakMap<Scene, Field>(), outSkies = new WeakMap<Scene, Field>();
@@ -372,6 +374,7 @@ function outBase(s: Scene): Field {
     const g = s.grid, w = g.nx * g.res + 2 * MARGIN, h = g.ny * g.res + 2 * MARGIN, res = Math.max(0.2, Math.sqrt((w * h) / 60000)), nx = Math.ceil(w / res), ny = Math.ceil(h / res);
     f = { nx, ny, res, x0: g.x0 - MARGIN, y0: g.y0 - MARGIN, data: new Float32Array(nx * ny), mask: new Uint8Array(nx * ny) };
     for (let c = 0; c < f.mask.length; c++) { const [x, y] = cellAt(f, c); f.mask[c] = withinMargin(x, y, g.x0, g.y0, g.x0 + g.nx * g.res, g.y0 + g.ny * g.res) && labelAt(g, x, y) === 0 && !s.around?.built(x, y) ? 1 : 0; }
+    if (s.around?.land) { f.h = new Float32Array(nx * ny); for (let c = 0; c < f.h.length; c++) f.h[c] = groundAt(s, ...cellAt(f, c)) + 0.03; }
     outBases.set(s, f);
   }
   return { ...f, data: new Float32Array(f.data.length) };
@@ -382,12 +385,12 @@ export const cellAt = (f: Field, c: number): [number, number] => [f.x0 + ((c % f
 
 export function outdoorInstant(s: Scene, sun: Sun): Field {
   const f = outBase(s);
-  if (sun.alt > 0) for (let c = 0; c < f.data.length; c++) if (f.mask[c] && sunOutside(s, ...cellAt(f, c), sun)) f.data[c] = 1;
+  if (sun.alt > 0) for (let c = 0; c < f.data.length; c++) if (f.mask[c] && sunOutside(s, ...cellAt(f, c), sun, f.h?.[c] ?? s.ground)) f.data[c] = 1;
   return f;
 }
 export function outdoorHours(s: Scene, day: DaySun, step: number): DayMaps {
   const f = outBase(s);
-  return dayMaps(f, day, step, (sun) => (c) => sunOutside(s, ...cellAt(f, c), sun));
+  return dayMaps(f, day, step, (sun) => (c) => sunOutside(s, ...cellAt(f, c), sun, f.h?.[c] ?? s.ground));
 }
 export function outdoorLight(s: Scene, sun: Sun, sky: Project['sky']): Field {
   let k = outSkies.get(s);
@@ -395,7 +398,7 @@ export function outdoorLight(s: Scene, sun: Sun, sky: Project['sky']): Field {
     k = outBase(s);
     const N = 32, dirs = Array.from({ length: N }, (_, a) => [Math.sin((a / N) * 2 * Math.PI), Math.cos((a / N) * 2 * Math.PI)]);
     // Ciel uniforme : au-dessus d'un masque de hauteur a, le sol reçoit cos²(a) de la lumière du ciel.
-    for (let c = 0; c < k.data.length; c++) if (k.mask[c]) { const [x, y] = cellAt(k, c); let v = 0; for (const [dx, dy] of dirs) v += 1 / (1 + Math.max(skyline(s, x, y, dx, dy), s.around ? s.around.rise(x, y, s.ground, dx, dy) : 0) ** 2); k.data[c] = v / N; }
+    for (let c = 0; c < k.data.length; c++) if (k.mask[c]) { const [x, y] = cellAt(k, c); let v = 0; for (const [dx, dy] of dirs) v += 1 / (1 + Math.max(skyline(s, x, y, dx, dy, k.h?.[c] ?? s.ground), s.around ? s.around.riseGround(x, y, dx, dy) : 0) ** 2); k.data[c] = v / N; }
     outSkies.set(s, k);
   }
   return lightOn(outdoorInstant(s, sun), k, sun, sky);

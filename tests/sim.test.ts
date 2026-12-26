@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { emptyProject, parseProject, sampleProject, type Project } from '../src/model';
 import { buildScene, hoursField, instantField, luxField, outdoorHours, pointSpans, roomSpans, skyField, spanHours, sunAtPoint, sunOutside, planDir, northFrom } from '../src/sim';
-import { Around, EMPTY_SITE, type Site, readBuildings, readRelief } from '../src/near';
+import { Around, EMPTY_SITE, type Site, readBuildings, readLand, readRelief } from '../src/near';
 import { fromUnit, moved, toUnit } from '../src/osm';
 import { dayPosition, daySun, isDst, minuteAt, sunAt, timezone } from '../src/sun';
 
@@ -117,7 +117,7 @@ describe('simulation', () => {
     const here = { lat: 45, lon: 5 }, foot: [number, number][] = [[1, 1], [3, 2], [5, 3]], frame = { x: 3, y: 2, north: 0, ground: 0, foot };
     /** Immeuble rectangulaire, en mètres autour de la maison (est, sud). */
     const block = (x0: number, y0: number, x1: number, y1: number, h: number) => ({ rings: [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => { const g = moved(here, x, -y); return [g.lat, g.lon] as [number, number]; })], h, guess: false });
-    const site = (o: Partial<Site>): Site => ({ ...here, buildings: [], typical: 6, horizon: [], altitude: 0, slope: [0, 0], ...o });
+    const site = (o: Partial<Site>): Site => ({ ...EMPTY_SITE, ...here, ...o });
     it("porte l'ombre d'un immeuble au sud, dehors et dedans", () => {
       // Façade nord à 20 m au sud du centre, haute de 20 m : à 45°, l'ombre s'arrête au centre.
       const a = new Around(site({ buildings: [block(-30, 20, 30, 30, 20)] }), here, frame, 30), s = buildScene(box(), a)!, sun = { az: Math.PI, alt: 45 * D };
@@ -152,6 +152,16 @@ describe('simulation', () => {
       expect(a.horizon(90 * D) / D).toBeGreaterThan(8); expect(a.horizon(270 * D)).toBe(0);
       expect(a.hidden({ az: 90 * D, alt: 5 * D })).toBe(true); expect(a.hidden({ az: 270 * D, alt: 5 * D })).toBe(false);
       expect(readRelief((x) => x * 0.1, () => 0).slope[0]).toBeCloseTo(0.1, 5);
+    });
+    it('fait suivre au sol les pentes du terrain, avec une terrasse sous la maison', () => {
+      const up = site({ land: readLand((_, y) => 200 - 0.5 * y) }), a = new Around(up, here, { ...frame, relief: true }, 30);
+      expect(a.groundAt(3, 2)).toBeCloseTo(0, 1); expect(a.groundAt(3, -23)).toBeCloseTo(12.5, 0); expect(a.groundAt(3, 27)).toBeCloseTo(-12.5, 0);
+      expect(new Around(up, here, frame, 30).groundAt(3, 27)).toBe(0);
+    });
+    it("met un versant à l'ombre quand le soleil passe derrière lui", () => {
+      // Le terrain monte de 50 % vers le sud : un soleil au sud à 20° reste caché, à 40° il éclaire.
+      const s = buildScene(box(), new Around(site({ land: readLand((_, y) => 0.5 * y) }), here, { ...frame, relief: true }, 30))!, lit = (alt: number) => sunOutside(s, 20, -15, { az: Math.PI, alt: alt * D });
+      expect(lit(20)).toBe(false); expect(lit(40)).toBe(true);
     });
     it('lit les hauteurs et recolle les contours découpés', () => {
       const q = (lat: number, lon: number) => ({ lat, lon }), sq = [q(0, 0), q(0, 1), q(1, 1), q(0, 0)];

@@ -26,7 +26,7 @@ The site is fully static: no server, no database, no access key.
 ## How to use it
 
 1. **Import a plan** (image or PDF), set the scale by clicking two points, then draw walls, windows and doors. Or **Import a 3D model** (GLB, glTF, OBJ, STL).
-2. Enter the **GPS coordinates** and turn the house to face the right way. If you know a direction (say, the garden faces west, or a compass reading of 120°), choose it under the compass and **Draw the arrow** on the plan: north is worked out from it. **Map** shows OpenStreetMap underneath: drag it into place. **Contour lines** then adds lines of equal elevation.
+2. Enter the **GPS coordinates** and turn the house to face the right way. If you know a direction (say, the garden faces west, or a compass reading of 120°), choose it under the compass and **Draw the arrow** on the plan: north is worked out from it. **Map** shows OpenStreetMap underneath: drag it into place. **Contour lines** then adds lines of equal elevation. **3D terrain** gives the ground its real shape, in the 3D view and in outdoor results.
 3. Choose the date and time, or run through them with **Play**. Clicking above the day slider keeps the clock time fixed when the date changes; clicking below ties it to the sun, between sunrise, solar noon and sunset.
 4. Choose what to show on the floor: patches of **Sun** at the chosen time, **Hours** of sun during the day, the sunniest **Times** of day, or **Light** in lux.
 
@@ -47,14 +47,14 @@ The project is kept in the browser. **Save** writes it to a JSON file, which **O
 
 ## Privacy
 
-Everything is computed in the browser; plans and models are never sent anywhere. Three options, all off at first, contact outside services and reveal the place being studied:
+Everything is computed in the browser; plans and models are never sent anywhere. These options, all off at first, contact outside services and reveal the place being studied:
 
 | Option | Service | Receives |
 |---|---|---|
 | Map | tile.openstreetmap.org | The area shown |
 | Contour lines | tiles.mapterhorn.com (elevations) | The area shown |
-| Neighbours and terrain | overpass-api.de (buildings) | The coordinates, to within a metre |
-| Neighbours and terrain | tiles.mapterhorn.com (elevations) | The area, to within a few kilometres |
+| Neighbours and horizon | overpass-api.de (buildings) | The coordinates, to within a metre |
+| Neighbours and horizon, 3D terrain | tiles.mapterhorn.com (elevations) | The area, to within a few kilometres |
 
 ## Example files
 
@@ -72,7 +72,7 @@ Everything is computed in the browser; plans and models are never sent anywhere.
 ## Limits
 
 - A drawn house has a single level and a flat roof; 3D models can have several levels.
-- The ground is flat around the house. Slope is only used to place neighbours higher or lower.
+- The ground is flat unless **3D terrain** is on. The house then stands on a level terrace that blends into the slope, since its exact height on the land is unknown. Sunlight in lux is still that of level ground.
 - Elevations are precise to a metre or so where a country publishes detailed surveys (most of Europe, the United States, Japan…). Elsewhere there is one point every 30 m, and only the general slope shows.
 - Many buildings have no height in OpenStreetMap. They get the median height of known neighbours, or 6 m.
 - Trees block all light, even in winter. Trees in OpenStreetMap are not used.
