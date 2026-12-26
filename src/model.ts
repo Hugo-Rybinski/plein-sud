@@ -23,6 +23,8 @@ export interface Project {
   sample: boolean;
   lat: number; lon: number;
   date: string; minutes: number;
+  /** Ce qui reste fixe quand la date change : l'heure de la montre, ou la place entre lever, zénith et coucher. */
+  hold: 'clock' | 'sun';
   /** Direction du nord sur le plan, en degrés horaires depuis le haut. */
   north: number;
   ceiling: number; thickness: number; elevation: number;
@@ -43,7 +45,7 @@ export function emptyProject(): Project {
   const d = new Date();
   const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   return {
-    sample: false, lat: 48.8566, lon: 2.3522, date: iso, minutes: 12 * 60, north: 0,
+    sample: false, lat: 48.8566, lon: 2.3522, date: iso, minutes: 12 * 60, hold: 'sun', north: 0,
     ceiling: 2.5, thickness: 0.3, elevation: 0, reflect: 0.5, sky: 'clear',
     walls: [], openings: [], forest: [], names: [], plan: null, anchor: null,
   };
@@ -107,7 +109,7 @@ export function parseProject(raw: unknown): Project {
   return {
     sample: !!r.sample, lat: num(r.lat, d.lat, -90, 90), lon: num(r.lon, d.lon, -180, 180),
     date: typeof r.date === 'string' && /^\d{4}-\d\d-\d\d$/.test(r.date) ? r.date : d.date,
-    minutes: num(r.minutes, 720, 0, 1439), north: num(r.north, 0, -360, 360),
+    minutes: num(r.minutes, 720, 0, 1439), hold: r.hold === 'clock' ? 'clock' : 'sun', north: num(r.north, 0, -360, 360),
     ceiling: num(r.ceiling, 2.5, 1.5, 20), thickness: num(r.thickness, 0.3, 0.05, 1.5), elevation: num(r.elevation, 0, 0, 300),
     reflect: num(r.reflect, 0.5, 0.1, 0.8), sky: (['clear', 'partly', 'overcast'] as const).find((k) => k === r.sky) ?? 'clear',
     walls, openings,

@@ -106,8 +106,8 @@
   </div>
   <div id="time">
     <button id="play" class="primary" aria-label="Lire la journée">Lire</button>
-    <div class="val"><output id="clock"></output><p id="sunpos"></p></div>
-    <div class="track"><input id="minutes" type="range" min="0" max="1439" step="1" aria-label="Heure de la journée" /><div id="marks" class="marks"></div></div>
+    <div class="val"><output id="clock"></output><p id="sunpos"></p><button id="hold" type="button"></button></div>
+    <div class="track" id="daytrack"><div id="hours" class="marks up" title="Cliquez ici pour garder la même heure quand la date change"></div><input id="minutes" type="range" min="0" max="1439" step="1" aria-label="Heure de la journée" /><div id="marks" class="marks" title="Cliquez ici pour suivre le soleil quand la date change"></div></div>
     <button id="play-year" class="primary" aria-label="Lire l'année">Lire</button>
     <div class="val"><output id="daylabel"></output><p id="daylen"></p></div>
     <div class="track"><input id="doy" type="range" min="1" max="365" step="1" aria-label="Jour de l'année" /><div id="seasons" class="marks"></div></div>

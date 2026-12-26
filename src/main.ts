@@ -190,6 +190,7 @@ function time() {
   $('#clock').textContent = hm(p.minutes); inp('minutes').value = String(p.minutes); inp('minutes').setAttribute('aria-valuetext', hm(p.minutes));
   const deg = (now.az * 180) / Math.PI;
   $('#sunpos').textContent = around?.hidden(now) ? 'Soleil caché par le relief' : now.alt > 0 ? `Soleil ${['au nord', 'au nord-est', "à l'est", 'au sud-est', 'au sud', 'au sud-ouest', "à l'ouest", 'au nord-ouest'][Math.round(deg / 45) % 8]}, ${fmt((now.alt * 180) / Math.PI)}°` : 'Soleil couché';
+  document.querySelectorAll<HTMLElement>('#daytrack .pin').forEach((e) => (e.style.left = `${(p.minutes / 1439) * 100}%`));
   document.querySelectorAll<HTMLElement>('[data-min]').forEach((e) => e.setAttribute('aria-pressed', String(Number(e.dataset.min) === p.minutes)));
   document.querySelectorAll<HTMLElement>('.bar em').forEach((e) => (e.style.left = `${pct(p.minutes)}%`));
   document.querySelectorAll<HTMLElement>('[data-lux]').forEach((e) => { const v = roomLux[Number(e.dataset.lux)]; e.textContent = mode === 'lux' && v !== undefined ? `${lux(v)} lux en moyenne à ${hm(p.minutes)}` : e.dataset.txt!; });
@@ -335,7 +336,8 @@ function syncForm() {
   inp('minutes').style.setProperty('--b', String(day.always || wrap ? 1 : (day.set ?? 1439) / 1439));
   const mk = (m: number | null, t: string, c: string) => (m === null ? '' : `<button data-min="${m}" class="tick ${c}" style="left:${(m / 1439) * 100}%" aria-pressed="${m === p.minutes}">${t}<b>${hm(m)}</b></button>`);
   $('#marks').classList.toggle('tight', len !== null && len < 330);
-  $('#marks').innerHTML = mk(day.rise, 'Lever', 'rise') + (day.always === 'night' ? '' : mk(day.noon, 'Zénith', 'noon')) + mk(day.set, 'Coucher', 'set');
+  $('#marks').innerHTML = '<i class="pin"></i>' + mk(day.rise, 'Lever', 'rise') + (day.always === 'night' ? '' : mk(day.noon, 'Zénith', 'noon')) + mk(day.set, 'Coucher', 'set');
+  showHold();
   document.querySelectorAll<HTMLElement>('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
   document.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
   $('#mode-note').textContent = { instant: "Les taches de soleil au sol à l'heure choisie. Quand le soleil est bas, il touche surtout les murs : regardez la vue 3D.", hours: 'Le nombre d\'heures de soleil direct reçues par le sol dans la journée. Survolez le plan pour lire les horaires.', moments: 'Le moment qui apporte le plus de soleil à chaque endroit du sol. Plus la couleur est soutenue, plus il y reste longtemps.', lux: "L'éclairement estimé à 80 cm du sol : soleil, ciel et reflets sur les parois. Un bureau confortable demande environ 500 lux." }[mode];
@@ -456,8 +458,13 @@ $('#levels').addEventListener('click', (e) => {
   const id = (e.target as HTMLElement).dataset.level; if (!id) return;
   if (model) setLevel(id === 'all' ? null : Number(id)); else { roofOn = id === 'on'; view?.showRoof(roofOn); levelBar(); }
 });
-function all(refit = false) { if (refit) { turned = 0; $('#turned').textContent = ''; } dateChanged(); syncForm(); geometry(true); props(); if (refit) { editor.fit(); view?.fit(); } groundMap(); }
-function setDate(d: string) { p.date = d; dateChanged(); syncForm(); persist(); live(); heavy(); }
+function all(refit = false) { if (refit) { turned = 0; $('#turned').textContent = ''; } dateChanged(); keepPlace(); syncForm(); geometry(true); props(); if (refit) { editor.fit(); view?.fit(); } groundMap(); }
+/** Place de l'heure choisie entre lever, zénith et coucher ; gardée à part pour ne pas dériver d'arrondi en arrondi. */
+let sunPlace = 0;
+const keepPlace = () => { sunPlace = dayPosition(day, p.minutes); };
+/** Change de jour en gardant soit l'heure, soit la place du soleil. */
+function moveTo(d: string) { p.date = d; dateChanged(); if (p.hold === 'sun') p.minutes = minuteAt(day, sunPlace); }
+function setDate(d: string) { moveTo(d); syncForm(); persist(); live(); heavy(); }
 
 // ---- Écouteurs ----
 $('#seasons').addEventListener('click', (e) => { const d = (e.target as HTMLElement).closest<HTMLElement>('[data-d]')?.dataset.d; if (d) setDate(d); });
@@ -490,11 +497,36 @@ inp('north').addEventListener('change', () => { if (Number.isFinite(inp('north')
   d.addEventListener('pointerup', end); d.addEventListener('pointercancel', end);
   d.addEventListener('keydown', (e) => { const k = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key]; if (k) { e.preventDefault(); setNorth(p.north + k * (e.shiftKey ? 10 : 1), true); } });
 }
-function setMinutes(m: number) { stop(); p.minutes = m; persist(); time(); if (model && !byDay()) results(); }
+function showHold() {
+  const sun = p.hold === 'sun', b = $('#hold');
+  $('#daytrack').dataset.hold = p.hold; b.textContent = sun ? 'Suit le soleil' : 'Heure fixe';
+  b.title = `Quand la date change, ${sun ? "l'heure garde sa place entre lever, zénith et coucher" : "l'heure ne change pas"}. Cliquez pour inverser.`;
+}
+function setHold(h: Project['hold']) { if (p.hold === h) return; p.hold = h; keepPlace(); persist(); showHold(); }
+$('#hours').innerHTML = '<i class="pin"></i>' + [0, 3, 6, 9, 12, 15, 18, 21].map((h) => `<span class="tick" style="left:${((h * 60) / 1439) * 100}%">${h} h</span>`).join('');
+$('#hold').addEventListener('click', () => setHold(p.hold === 'sun' ? 'clock' : 'sun'));
+{
+  // Au-dessus de la barre, on fixe l'heure ; en dessous, la place du soleil. Saisir la pastille ne change pas ce choix.
+  const track = $('#daytrack'), bar = inp('minutes');
+  const minute = (x: number) => { const b = bar.getBoundingClientRect(); return Math.round(Math.max(0, Math.min(1, (x - b.left - 10) / (b.width - 20))) * 1439); };
+  let drag = false;
+  track.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const b = bar.getBoundingClientRect(), knob = b.left + 10 + (p.minutes / 1439) * (b.width - 20), onBar = e.target === bar;
+    if (onBar && Math.abs(e.clientX - knob) <= 11) return;
+    setHold(e.clientY < b.top + b.height / 2 ? 'clock' : 'sun');
+    // La barre se règle toute seule, et les repères ont leur propre clic.
+    if (onBar || (e.target as HTMLElement).closest('button')) return;
+    drag = true; track.setPointerCapture(e.pointerId); setMinutes(minute(e.clientX));
+  });
+  track.addEventListener('pointermove', (e) => { if (drag) setMinutes(minute(e.clientX)); });
+  for (const t of ['pointerup', 'pointercancel']) track.addEventListener(t, () => (drag = false));
+}
+function setMinutes(m: number) { stop(); p.minutes = m; keepPlace(); persist(); time(); if (model && !byDay()) results(); }
 inp('minutes').addEventListener('input', () => setMinutes(Number(inp('minutes').value)));
-$('#marks').addEventListener('click', (e) => { const m = (e.target as HTMLElement).closest<HTMLElement>('[data-min]')?.dataset.min; if (m) setMinutes(Number(m)); });
+$('#marks').addEventListener('click', (e) => { const m = (e.target as HTMLElement).closest<HTMLElement>('[data-min]')?.dataset.min; if (m) { setHold('sun'); setMinutes(Number(m)); } });
 let playing = 0, playingYear = false;
-function stop() { if (!playing) return; cancelAnimationFrame(playing); playing = 0; $('#play').textContent = $('#play-year').textContent = 'Lire'; persist(); if (playingYear) heavy(); else if (model) results(); playingYear = false; }
+function stop() { if (!playing) return; cancelAnimationFrame(playing); playing = 0; $('#play').textContent = $('#play-year').textContent = 'Lire'; if (!playingYear) keepPlace(); persist(); if (playingYear) heavy(); else if (model) results(); playingYear = false; }
 $('#play').addEventListener('click', () => {
   const was = playing && !playingYear; stop(); if (was) return;
   const a = day.rise ?? 0, b = day.set !== null && day.set > a ? day.set : 1435;
@@ -508,10 +540,9 @@ inp('doy').addEventListener('input', () => { stop(); setDate(fromDoy(Number(inp(
 $('#play-year').addEventListener('click', () => {
   const was = playing && playingYear; stop(); if (was) return;
   playingYear = true; $('#play-year').textContent = 'Pause';
-  // Une année en une douzaine de secondes, en boucle. L'heure garde sa place entre lever, zénith et coucher.
-  const pos = dayPosition(day, p.minutes);
+  // Une année en une douzaine de secondes, en boucle.
   let last = performance.now(), acc = doy();
-  const tick = (t: number) => { acc += Math.min(100, t - last) * 0.03; last = t; const n = yearDays(); if (acc >= n + 1) acc -= n; const d = fromDoy(Math.floor(acc)); if (d !== p.date) { p.date = d; dateChanged(); p.minutes = minuteAt(day, pos); syncForm(); live(); } playing = requestAnimationFrame(tick); };
+  const tick = (t: number) => { acc += Math.min(100, t - last) * 0.03; last = t; const n = yearDays(); if (acc >= n + 1) acc -= n; const d = fromDoy(Math.floor(acc)); if (d !== p.date) { moveTo(d); syncForm(); live(); } playing = requestAnimationFrame(tick); };
   playing = requestAnimationFrame(tick);
 });
 $('#modes').addEventListener('click', (e) => { const m = (e.target as HTMLElement).dataset.mode as Mode | undefined; if (m) { mode = m; syncForm(); heavy(); } });
