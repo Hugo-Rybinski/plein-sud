@@ -41,6 +41,8 @@ Things that cast shadows:
 - **Obstacle** draws a wall, hedge or building that is missing from the map.
 - **Forest** paints wooded areas with a brush, at a chosen tree height. Painting again with another height replaces the trees.
 
+To skip drawing by hand, give [prompt.md](prompt.md) and your floor plan to an AI assistant: it explains how to write a file that **Open** can read. Check the result against the plan.
+
 The project is kept in the browser. **Save** writes it to a JSON file, which **Open** reads back.
 
 ## Privacy

@@ -38,6 +38,7 @@ Vite, strict TypeScript with no framework, three.js, three-mesh-bvh, pdfjs-dist,
 | `src/colors.ts` | Palettes and map painting |
 | `src/i18n.ts` | Current language, translations, compass and date wording |
 | `src/main.ts` | State, interface, order of computations |
+| `prompt.md` | Explains the project file to an AI assistant, so it can write one from a floor plan. Update it when the format changes; `tests/prompt.test.ts` opens its example |
 | `public/logo.svg` | Logo, used in the header and as the tab icon |
 
 ## Conventions
