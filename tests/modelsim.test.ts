@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { expect, it } from 'vitest';
 import { ModelSim } from '../src/modelsim';
+import { daySun } from '../src/sun';
 
 /** Maison de 8 × 6 m, murs de 20 cm, baie de 3 × 2 m au sud (z = 6). */
 function house(g = new THREE.Group(), base = 0) {
@@ -62,4 +63,11 @@ it("étudie le terrain autour du modèle, à la hauteur des terrasses", () => {
   expect(f.mask[at(4, -1)]).toBe(1); expect(f.data[at(4, -1)]).toBe(0); // ombre au nord
   expect(f.data[at(4, -5)]).toBe(1);
   expect(f.mask[at(4, 3)]).toBe(0); // dedans
+});
+
+it('donne à une pièce les heures où le soleil y entre, même quand il ne touche que les murs', () => {
+  const s = new ModelSim(house()), pts = [1, 2, 3, 4, 5, 6, 7].flatMap((x) => [1, 2, 3, 4, 5].map((y) => ({ x, y })));
+  const day = daySun('2026-12-21', 45.76, 4.84), south = s.spans(0.02, pts, day, 0, 10), north = s.spans(0.02, pts, day, 180, 10);
+  expect(south).toHaveLength(1); expect((south[0].to - south[0].from) / 60).toBeGreaterThan(5);
+  expect(north).toEqual([]);
 });

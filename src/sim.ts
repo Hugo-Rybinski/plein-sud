@@ -230,12 +230,13 @@ export function hoursField(s: Scene, day: DaySun, step = STEP): DayMaps {
 
 /** Horaires pendant lesquels un point du sol est au soleil. */
 export const pointSpans = (s: Scene, day: DaySun, x: number, y: number): Span[] => spansWhere(day, (sun) => sunAtPoint(s, x, y, 0, sun) > 0);
-function spansWhere(day: DaySun, lit: (sun: Sun) => boolean): Span[] {
+/** Plages de la journée où la condition est vraie. */
+export function spansWhere(day: DaySun, lit: (sun: Sun) => boolean, step = STEP): Span[] {
   const out: Span[] = [];
-  for (const { min, sun } of sunSteps(day, STEP)) {
+  for (const { min, sun } of sunSteps(day, step)) {
     if (!lit(sun)) continue;
-    const from = min - STEP / 2, last = out.at(-1);
-    if (last && last.to === from) last.to = from + STEP; else out.push({ from, to: from + STEP });
+    const from = min - step / 2, last = out.at(-1);
+    if (last && last.to === from) last.to = from + step; else out.push({ from, to: from + step });
   }
   return clampSpans(out, day);
 }
@@ -324,15 +325,7 @@ export function roomSunny(s: Scene, r: Room, sun: Sun): boolean {
 }
 
 export interface Span { from: number; to: number }
-export function roomSpans(s: Scene, day: DaySun, step = STEP): Span[][] {
-  const out: Span[][] = s.rooms.map(() => []);
-  for (const { min, sun } of sunSteps(day, step)) s.rooms.forEach((r, i) => {
-    if (!roomSunny(s, r, sun)) return;
-    const from = min - step / 2, last = out[i].at(-1);
-    if (last && last.to === from) last.to = from + step; else out[i].push({ from, to: from + step });
-  });
-  return out.map((r) => clampSpans(r, day));
-}
+export function roomSpans(s: Scene, day: DaySun, step = STEP): Span[][] { return s.rooms.map((r) => spansWhere(day, (sun) => roomSunny(s, r, sun), step)); }
 export const spanHours = (sp: Span[]) => sp.reduce((a, b) => a + b.to - b.from, 0) / 60;
 
 // ---- Dehors : la maison est un volume plein qui porte son ombre sur le terrain.

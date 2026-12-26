@@ -10,7 +10,12 @@ import type { Solid } from './near';
 
 export type UpAxis = 'y' | 'z';
 
+/** Suit le tracé d'une pièce : déplacements et clics, ramenés au sol ; tol est l'équivalent de 12 pixels, en mètres. */
+export interface Tracer { floor: number; top: number; move: (q: { x: number; y: number } | null, tol: number) => void; click: (q: { x: number; y: number }, tol: number) => void }
+export interface Outline { pts: { x: number; y: number }[]; name: string; at: { x: number; y: number }; on: boolean }
+
 export class View3D {
+  private tracer: Tracer | null = null; private press: { x: number; y: number } | null = null; private outlines = new THREE.Group(); private pen = new THREE.Group();
   private renderer: THREE.WebGLRenderer; private scene = new THREE.Scene(); private cam = new THREE.PerspectiveCamera(45, 1, 0.05, 2000);
   private ctl: OrbitControls; private light = new THREE.DirectionalLight('#ffe2b0', 3); private hemi = new THREE.HemisphereLight('#dfeaff', '#8d93a0', 1.4);
   private house = new THREE.Group(); private sunG = new THREE.Group(); private overlay: THREE.Mesh | null = null; private ground: THREE.Mesh;
@@ -32,10 +37,16 @@ export class View3D {
     // Terrain puis carte sont peints en premier et sans profondeur : quelques millimètres les séparent,
     // et la carte graphique ne saurait pas lequel est devant.
     this.ground.receiveShadow = true; this.ground.renderOrder = -2;
-    this.scene.add(this.light, this.light.target, this.hemi, this.house, this.holder, this.sunG, this.ground);
+    this.scene.add(this.light, this.light.target, this.hemi, this.house, this.holder, this.sunG, this.ground, this.outlines, this.pen);
     this.ctl = new OrbitControls(this.cam, this.renderer.domElement);
     this.ctl.maxPolarAngle = Math.PI * 0.495; this.ctl.addEventListener('change', () => this.render());
     new ResizeObserver(() => this.resize()).observe(host);
+    const el = this.renderer.domElement;
+    el.addEventListener('pointerdown', (e) => { this.press = e.button === 0 && e.isPrimary ? { x: e.clientX, y: e.clientY } : null; });
+    el.addEventListener('pointermove', (e) => { if (this.tracer && !e.buttons) { const a = this.aim(e); this.tracer.move(a?.q ?? null, a?.tol ?? 0); } });
+    el.addEventListener('pointerleave', () => this.tracer?.move(null, 0));
+    // Un clic pose un angle ; un glissement tourne la vue comme d'habitude.
+    el.addEventListener('pointerup', (e) => { const p = this.press; this.press = null; if (!this.tracer || !p || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 5) return; const a = this.aim(e); if (a) this.tracer.click(a.q, a.tol); });
   }
   private resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); this.render(); }
   render() { if (this.pending) return; this.pending = true; requestAnimationFrame(() => { this.pending = false; if (this.host.clientWidth) this.renderer.render(this.scene, this.cam); }); }
@@ -45,6 +56,37 @@ export class View3D {
     this.ctl.target.copy(c);
     const k = Math.max(1, 1.3 / this.cam.aspect);
     this.cam.position.set(c.x + r * 0.7 * k, c.y + r * 2.4 * k, c.z + r * 1.7 * k); this.ctl.update(); this.render();
+  }
+
+  private aim(e: PointerEvent) {
+    const t = this.tracer, r = this.renderer.domElement.getBoundingClientRect(); if (!t || !this.model) return null;
+    const cast = new THREE.Raycaster(); cast.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), this.cam);
+    const q = this.model.pick(cast.ray, t.top, t.floor); if (!q) return null;
+    const d = this.cam.position.distanceTo(new THREE.Vector3(q.x, t.floor, q.y));
+    return { q, tol: (d * 2 * Math.tan((this.cam.fov * Math.PI) / 360) * 12) / r.height };
+  }
+  /** Commence ou arrête un tracé ; la vue passe à la verticale pour bien voir les murs. */
+  trace(t: Tracer | null) {
+    const first = t && !this.tracer; this.tracer = t; this.renderer.domElement.style.cursor = t ? 'crosshair' : ''; if (!t) this.setPen([], 0);
+    if (!first) return;
+    const c = this.box.getCenter(new THREE.Vector3()), s = this.box.getSize(new THREE.Vector3()), k = Math.tan((this.cam.fov * Math.PI) / 360);
+    this.ctl.target.set(c.x, t.floor, c.z); this.cam.position.set(c.x, t.top + (Math.max(s.z, s.x / this.cam.aspect) * 0.62) / k, c.z + 0.01); this.ctl.update(); this.render();
+  }
+  /** Contours et noms des pièces du niveau affiché. */
+  setOutlines(list: Outline[], y: number) {
+    clear(this.outlines);
+    for (const o of list) {
+      this.outlines.add(ribbon([...o.pts, o.pts[0]], y + 0.04, o.on ? '#1d4ed8' : '#22304a', o.on ? 0.09 : 0.05));
+      const t = tag(o.name, o.on ? '#1d4ed8' : '#22304a'); t.position.set(o.at.x, y + 0.3, o.at.y); this.outlines.add(t);
+    }
+    this.render();
+  }
+  /** Tracé en cours : angles posés, puis point visé. */
+  setPen(pts: { x: number; y: number }[], y: number, close = false) {
+    clear(this.pen);
+    if (pts.length > 1) this.pen.add(ribbon(pts, y + 0.05, '#1d4ed8', 0.06));
+    pts.forEach((p, i) => { const m = new THREE.Mesh(new THREE.CircleGeometry(close && i === 0 ? 0.2 : 0.1, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#1d4ed8', depthTest: false, transparent: true })); m.position.set(p.x, y + 0.06, p.y); m.renderOrder = 9; this.pen.add(m); });
+    this.render();
   }
 
   dolly(f: number) { this.cam.position.sub(this.ctl.target).divideScalar(f).add(this.ctl.target); this.ctl.update(); this.render(); }
@@ -259,6 +301,27 @@ function northGrid(R: number, north: number, x: number, y: number, z: number) {
   for (const [s, color] of [[-1, '#b3261e'], [1, '#33415c']] as const) { const m = new THREE.Mesh(new THREE.PlaneGeometry(0.07, R).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color })); m.position.set(0, 0.004, (s * R) / 2); g.add(m); }
   g.position.set(x, y, z); g.rotation.y = (-north * Math.PI) / 180;
   return g;
+}
+/** Bande plate le long d'une ligne, visible à travers les meubles. */
+function ribbon(pts: { x: number; y: number }[], y: number, color: string, half: number) {
+  const pos: number[] = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i], b = pts[i + 1], l = Math.hypot(b.x - a.x, b.y - a.y); if (l < 1e-6) continue;
+    const ux = ((b.x - a.x) / l) * half, uy = ((b.y - a.y) / l) * half, q = [[a.x - ux - uy, a.y - uy + ux], [b.x + ux - uy, b.y + uy + ux], [b.x + ux + uy, b.y + uy - ux], [a.x - ux + uy, a.y - uy - ux]];
+    for (const k of [0, 1, 2, 0, 2, 3]) pos.push(q[k][0], y, q[k][1]);
+  }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, depthTest: false, transparent: true })); m.renderOrder = 8; m.frustumCulled = false;
+  return m;
+}
+/** Nom de pièce, de taille constante à l'écran. */
+function tag(t: string, color: string) {
+  const c = document.createElement('canvas'), x = c.getContext('2d')!, font = '600 40px system-ui, sans-serif'; x.font = font;
+  const w = (c.width = Math.ceil(Math.min(700, x.measureText(t).width) + 24)); c.height = 60;
+  x.font = font; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineWidth = 9; x.lineJoin = 'round'; x.strokeStyle = '#fff'; x.strokeText(t, w / 2, 31, 700); x.fillStyle = color; x.fillText(t, w / 2, 31, 700);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, sizeAttenuation: false })); s.renderOrder = 11; s.scale.set((0.032 * w) / 60, 0.032, 1);
+  return s;
 }
 function letter(t: string, color: string) {
   const c = document.createElement('canvas'); c.width = c.height = 96; const x = c.getContext('2d')!;

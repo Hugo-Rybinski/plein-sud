@@ -19,6 +19,8 @@ export interface Opening {
 }
 /** Bouquet d'arbres posé par le pinceau : un disque de feuillage de rayon r, haut de h mètres au-dessus du sol. */
 export interface Grove { x: number; y: number; r: number; h: number }
+/** Pièce tracée sur un modèle importé. Le modèle n'est pas gardé : son nom de fichier et ses réglages permettent de retrouver ses pièces. */
+export interface Zone { id: string; name: string; model: string; unit: number; up: 'y' | 'z'; floor: number; pts: { x: number; y: number }[] }
 export interface PlanImage { src: string; w: number; h: number; scale: number; x: number; y: number; opacity: number }
 export type Sky = 'clear' | 'partly' | 'overcast';
 export interface Project {
@@ -31,7 +33,7 @@ export interface Project {
   north: number;
   ceiling: number; thickness: number; elevation: number;
   reflect: number; sky: Sky;
-  walls: Wall[]; openings: Opening[]; forest: Grove[];
+  walls: Wall[]; openings: Opening[]; forest: Grove[]; zones: Zone[];
   names: { x: number; y: number; name: string }[];
   plan: PlanImage | null;
   /** Point du plan qui correspond aux coordonnées GPS ; au milieu de la maison tant qu'il n'est pas fixé. */
@@ -49,7 +51,7 @@ export function emptyProject(): Project {
   return {
     sample: false, lat: 48.8566, lon: 2.3522, date: iso, minutes: 12 * 60, hold: 'sun', north: 0,
     ceiling: 2.5, thickness: 0.3, elevation: 0, reflect: 0.5, sky: 'clear',
-    walls: [], openings: [], forest: [], names: [], plan: null, anchor: null,
+    walls: [], openings: [], forest: [], zones: [], names: [], plan: null, anchor: null,
   };
 }
 
@@ -116,6 +118,10 @@ export function parseProject(raw: unknown): Project {
     reflect: num(r.reflect, 0.5, 0.1, 0.8), sky: (['clear', 'partly', 'overcast'] as const).find((k) => k === r.sky) ?? 'clear',
     walls, openings,
     forest: (Array.isArray(r.forest) ? r.forest : []).slice(0, 5000).map((g) => ({ x: xy(g?.x), y: xy(g?.y), r: num(g?.r, 3, 0.5, 30), h: num(g?.h, 12, 0.5, 100) })),
+    zones: (Array.isArray(r.zones) ? r.zones : []).slice(0, 500).map((z): Zone => ({
+      id: uid(), name: String(z?.name ?? '').slice(0, 60), model: String(z?.model ?? ''), unit: num(z?.unit, 1, 1e-6, 1e3), up: z?.up === 'z' ? 'z' : 'y', floor: num(z?.floor, 0, -1e3, 1e3),
+      pts: (Array.isArray(z?.pts) ? z.pts : []).slice(0, 200).map((q) => ({ x: xy(q?.x), y: xy(q?.y) })),
+    })).filter((z) => z.pts.length > 2),
     names: (Array.isArray(r.names) ? r.names : []).map((n) => ({ x: xy(n.x), y: xy(n.y), name: String(n.name).slice(0, 60) })),
     plan: pl && typeof pl.src === 'string' && pl.src.startsWith('data:image/')
       ? { src: pl.src, w: num(pl.w, 1000, 1, 2e4), h: num(pl.h, 1000, 1, 2e4), scale: num(pl.scale, 0.01, 1e-6, 10), x: xy(pl.x), y: xy(pl.y), opacity: num(pl.opacity, 0.5, 0, 1) }

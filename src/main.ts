@@ -1,4 +1,4 @@
-import { type Opening, type Project, emptyProject, parseProject, sampleProject, wallLength } from './model';
+import { type Opening, type Project, type Zone, emptyProject, parseProject, sampleProject, uid, wallLength } from './model';
 import { type DayMaps, type Field, PERIODS, type Room, type Scene, type Span, MARGIN, buildScene, hoursField, instantField, northFrom, labelAt, luxField, outdoorHours, outdoorInstant, outdoorLight, outdoorSpans, pointSpans, roomSpans, skyField, spanHours } from './sim';
 import { type DaySun, type Sun, dayPosition, daySun, isDst, minuteAt, timezone } from './sun';
 import { Editor, type Selection, type Tool, fmt, isField } from './editor';
@@ -7,6 +7,7 @@ import { Around, EMPTY_SITE, type Site, fetchSite, offset } from './near';
 import { type Geo, mapPatch, moved, onTile, onTileFailure, resetTiles } from './osm';
 import { L, Notice, dayMonth, heading, lang, type Lang, monthName, setLang, translatePage } from './i18n';
 import { drawContours, onHeightFailure, retryHeights } from './terrain';
+import { middle, only, samples, snap, type P } from './zones';
 import type { View3D, UpAxis } from './view3d';
 import type { Level } from './modelsim';
 
@@ -112,7 +113,7 @@ function doUndo() {
   const s = undo.pop(); if (!s) return;
   const q = JSON.parse(s) as Project, src = p.plan?.src;
   // Les réglages de lieu et d'heure ne font pas partie de l'historique du dessin.
-  p.walls = q.walls; p.openings = q.openings; p.names = q.names; p.forest = q.forest;
+  p.walls = q.walls; p.openings = q.openings; p.names = q.names; p.forest = q.forest; p.zones = q.zones;
   if (q.plan && src && p.plan) p.plan = { ...q.plan, src, opacity: p.plan.opacity };
   $<HTMLButtonElement>('#undo').disabled = !undo.length;
   editor.select(null); geometry(true);
@@ -242,7 +243,7 @@ function results() {
   el.querySelectorAll<HTMLElement>('[data-month]').forEach((e) => e.addEventListener('click', () => setDate(`${p.date.slice(0, 4)}-${e.dataset.month}-21`)));
   time();
 }
-function yearChart(r: Room, v: number[]) {
+function yearChart(r: { name: string }, v: number[]) {
   const max = Math.max(1, ...v), cur = Number(p.date.slice(5, 7)) - 1;
   return `<h2 class="sub">${L(`${esc(r.name)} au fil de l'année`, `${esc(r.name)} through the year`)}</h2><p class="note" style="margin:0">${L('Heures de soleil direct par jour, le 21 de chaque mois', 'Hours of direct sun per day, on the 21st of each month')}</p><div class="year">${v.map((h, m) => `<button data-month="${String(m + 1).padStart(2, '0')}" class="${m === cur ? 'cur' : ''}" title="21 ${monthName(m)}${L(' :', ':')} ${dur(h)}" aria-label="21 ${monthName(m)}, ${dur(h)}. ${L('Afficher cette date', 'Show this date')}">${fmt(h, h % 1 && h < 10 ? 1 : 0)}<i style="height:${(h / max) * 78}px"></i>${monthName(m)[0].toUpperCase()}</button>`).join('')}</div>`;
 }
@@ -259,28 +260,100 @@ function levelField(y: number): Field {
   if (mode === 'lux') return m.lux(y + 0.8, now, p.north, p.sky, p.reflect);
   return levelDay(y, drafting ? 60 : 20)[mode];
 }
-function levelStats(f: Field): string {
+function levelStats(f: Field, room = false): string {
   let n = 0, sum = 0, lit = 0, max = 0; const parts = PERIODS().map(() => 0);
   for (let c = 0; c < f.data.length; c++) if (f.mask[c]) { const v = f.data[c]; n++; sum += v; if (v > 0) lit++; max = Math.max(max, v); if (mode === 'moments' && v) parts[v - 1]++; }
   if (!n) return L('<p>Aucune zone couverte à cette hauteur. Vérifiez que le modèle a un toit, et ajustez « Sol analysé à ».</p>', '<p>No covered area at this height. Check that the model has a roof, and adjust “Floor studied at”.</p>');
   const pc = (k: number) => (k && k / n < 0.01 ? L('moins de 1 %', 'under 1%') : `${fmt((k / n) * 100)}${L(' %', '%')}`), w = (k: number) => `${(k / n) * 100}%`;
   const bar = (inner: string) => `<div class="bar cover">${inner}</div>`, area = `<small>${fmt(n * f.res * f.res)} m² ${L('de sol', 'of floor')}</small>`;
-  if (mode === 'moments') return `${bar(parts.map((k, i) => `<span style="width:${w(k)};background:rgb(${PERIOD_RGB[i]})"></span>`).join(''))}<ul>${PERIODS().map((t, i) => `<li><i style="background:rgb(${PERIOD_RGB[i]})"></i>${t}<b>${pc(parts[i])}</b></li>`).join('')}<li><i class="none"></i>${L('Jamais au soleil', 'Never in the sun')}<b>${pc(n - lit)}</b></li></ul>${area}`;
+  if (mode === 'moments') return `${room ? '' : bar(parts.map((k, i) => `<span style="width:${w(k)};background:rgb(${PERIOD_RGB[i]})"></span>`).join(''))}<ul>${PERIODS().map((t, i) => `<li><i style="background:rgb(${PERIOD_RGB[i]})"></i>${t}<b>${pc(parts[i])}</b></li>`).join('')}<li><i class="none"></i>${L('Jamais au soleil', 'Never in the sun')}<b>${pc(n - lit)}</b></li></ul>${area}`;
   if (mode === 'lux') return `<p><strong>${lux(sum / n)} lux</strong> ${L('en moyenne à', 'on average at')} ${hm(p.minutes)}</p>${area}`;
-  const cover = bar(`<span style="width:${w(lit)}"></span>`);
+  const cover = room ? '' : bar(`<span style="width:${w(lit)}"></span>`);
   if (mode === 'instant') return `<p><strong>${pc(lit)}</strong> ${L('du sol au soleil à', 'of the floor in the sun at')} ${hm(p.minutes)}</p>${cover}${area}`;
   return `<p><strong>${pc(lit)}</strong> ${L('du sol touché dans la journée', 'of the floor gets sun during the day')}</p>${cover}<p>${dur(sum / n)} ${L('en moyenne', 'on average')}, ${dur(day.rise !== null && day.set !== null && day.set > day.rise ? Math.min(max, (day.set - day.rise) / 60) : max)} ${L('au plus', 'at most')}</p>${area}`;
 }
 function modelResults(el: HTMLElement) {
   if (!model || !view?.model) return;
   const m = model, focus = (document.activeElement as HTMLElement | null)?.dataset.card;
-  const cards = m.levels.map((l, i) => {
+  const fields = m.levels.map((l, i) => levelField(m.level === i ? m.floor : levelFloor(l))), whole = fields.length ? null : levelField(m.floor);
+  const cards = m.levels.map((_, i) => {
     const on = m.level === i;
-    return `<div class="level${on ? ' on' : ''}"><button data-card="${i}" aria-pressed="${on}"><span>${L('Niveau', 'Level')} ${i + 1}</span><em>${on ? L('Affiché', 'Shown') : L('Afficher', 'Show')}</em></button>${levelStats(levelField(on ? m.floor : levelFloor(l)))}</div>`;
+    return `<div class="level${on ? ' on' : ''}"><button data-card="${i}" aria-pressed="${on}"><span>${L('Niveau', 'Level')} ${i + 1}</span><em>${on ? L('Affiché', 'Shown') : L('Afficher', 'Show')}</em></button>${levelStats(fields[i])}</div>`;
   }).join('');
-  el.innerHTML = `<h2>${m.levels.length > 1 ? L('Comparer les niveaux', 'Compare levels') : L('Modèle importé', 'Imported model')}</h2>${cards || levelStats(levelField(m.floor))}<p class="note">${L('Seules les zones sous un toit sont comptées. Les matériaux transparents sont traités comme du vitrage.', 'Only areas under a roof are counted. Transparent materials are treated as glazing.')}</p>`;
+  el.innerHTML = `${zoneCards(m, fields, whole)}<h2>${m.levels.length > 1 ? L('Comparer les niveaux', 'Compare levels') : L('Modèle importé', 'Imported model')}</h2>${cards || levelStats(whole!)}<p class="note">${L('Seules les zones sous un toit sont comptées. Les matériaux transparents sont traités comme du vitrage.', 'Only areas under a roof are counted. Transparent materials are treated as glazing.')}</p>`;
   if (focus) el.querySelector<HTMLElement>(`[data-card="${focus}"]`)?.focus();
 }
+// ---- Pièces tracées sur le modèle ----
+const zones = () => (model ? p.zones.filter((z) => z.model === model!.name && z.unit === model!.unit && z.up === model!.up) : []);
+/** Niveau où se trouve une pièce, ou -1 si le modèle n'en a pas de reconnu à cette hauteur. */
+const zoneLevel = (z: Zone) => (model ? model.levels.findIndex((l) => Math.abs(l.floor - z.floor) < 0.6) : -1);
+const shown = (z: Zone) => !!model && (model.levels.length ? model.level !== null && zoneLevel(z) === model.level : true);
+const zoneY = (z: Zone) => { const l = model!.levels[zoneLevel(z)]; return l && model!.level !== zoneLevel(z) ? levelFloor(l) : model!.floor; };
+let zoneSel: string | null = null, draft: P[] | null = null;
+/** Heures d'une pièce déjà calculées ; la clé contient tout ce dont elles dépendent. */
+const zoneCache = new Map<string, Span[]>();
+function zoneSpans(z: Zone, f: Field, on: DaySun, date: string, step: number): Span[] {
+  const y = zoneY(z), k = JSON.stringify([z.pts, y, p.lat, p.lon, p.north, aroundKey, model!.name, model!.unit, model!.up, date, step]);
+  let s = zoneCache.get(k);
+  if (!s) { if (zoneCache.size > 600) zoneCache.clear(); s = view!.model!.spans(y, samples(f), on, p.north, step); zoneCache.set(k, s); }
+  return s;
+}
+function zoneCards(m: NonNullable<typeof model>, fields: Field[], whole: Field | null): string {
+  const list = zones(); if (!list.length) return '';
+  const rows = list.map((z) => { const lv = zoneLevel(z), f = only(fields[lv] ?? whole ?? levelField(m.floor), z.pts), s = zoneSpans(z, f, day, p.date, drafting ? 30 : 10); return { z, lv, f, s, h: spanHours(s) }; }).sort((a, b) => b.h - a.h);
+  const cur = rows.find((r) => r.z.id === zoneSel) ?? rows.find((r) => shown(r.z)) ?? rows[0], [a, b] = range(), y = p.date.slice(0, 4);
+  const chart = drafting ? '' : yearChart(cur.z, MONTHS.map((mo) => { const d = `${y}-${String(mo + 1).padStart(2, '0')}-21`; return spanHours(zoneSpans(cur.z, cur.f, daySun(d, p.lat, p.lon), d, 20)); }));
+  return `<h2>${L('Soleil direct par pièce', 'Direct sun by room')}</h2><div class="axis"><span>${hour(a)}</span><span>${hour((a + b) / 2)}</span><span>${hour(b)}</span></div>
+    ${rows.map(({ z, lv, f, s, h }) => `<div class="level zone${z === cur.z ? ' on' : ''}" data-zone="${z.id}"><div class="top"><input value="${esc(z.name)}" maxlength="60" aria-label="${L('Nom de la pièce', 'Room name')}" />${m.levels.length > 1 && lv >= 0 ? `<small>${L('Niveau', 'Level')} ${lv + 1}</small>` : ''}<b>${h ? dur(h) : '0 h'}</b></div>
+      <div class="bar">${s.map((v) => `<span style="left:${pct(v.from)}%;width:${pct(v.to) - pct(v.from)}%" title="${from(v.from, v.to)}"></span>`).join('')}<em style="left:${pct(p.minutes)}%"></em></div>
+      <p>${s.length ? s.map((v) => from(v.from, v.to)).join(', ') : L('Pas de soleil direct', 'No direct sun')}</p>
+      <div class="foot"><div>${levelStats(f, true)}</div><button data-drop="${z.id}" aria-label="${L('Supprimer la pièce', 'Delete room')} ${esc(z.name)}">${L('Supprimer', 'Delete')}</button></div></div>`).join('')}
+    ${chart}<div style="height:22px"></div>`;
+}
+$('#results').addEventListener('click', (e) => {
+  const t = e.target as HTMLElement, gone = t.closest<HTMLElement>('[data-drop]')?.dataset.drop, id = t.closest<HTMLElement>('[data-zone]')?.dataset.zone, month = model && t.closest<HTMLElement>('[data-month]')?.dataset.month;
+  if (gone) { snapshot(); p.zones = p.zones.filter((z) => z.id !== gone); persist(); drawZones(); results(); toast(L('Pièce supprimée. Ctrl+Z pour la retrouver.', 'Room deleted. Press Ctrl+Z to bring it back.')); return; }
+  if (month) { setDate(`${p.date.slice(0, 4)}-${month}-21`); return; }
+  if (!id || t instanceof HTMLInputElement) return;
+  const z = p.zones.find((v) => v.id === id); if (!z) return;
+  zoneSel = id; const l = zoneLevel(z);
+  if (l >= 0 && model!.level !== l) setLevel(l); else { drawZones(); results(); }
+});
+$('#results').addEventListener('change', (e) => {
+  const t = e.target as HTMLInputElement, z = p.zones.find((v) => v.id === t.closest<HTMLElement>('[data-zone]')?.dataset.zone); if (!z) return;
+  if (t.value.trim()) z.name = t.value.trim(); persist(); drawZones(); results();
+});
+function drawZones() { view?.setOutlines(model ? zones().filter(shown).map((z) => ({ pts: z.pts, name: z.name, at: middle(z.pts), on: z.id === zoneSel })) : [], model?.floor ?? 0); }
+/** Commence, poursuit ou arrête le tracé d'une pièce. */
+function tracing(on: boolean) {
+  if (on && model && model.level === null && model.levels.length) setLevel(0);
+  draft = on && model ? [] : null; $('#zone').setAttribute('aria-pressed', String(!!draft)); hint();
+  if (!draft || !model) { view?.trace(null); return; }
+  const m = model, pen = (q: P | null, close = false) => view?.setPen([...draft!, ...(q ? [q] : [])], m.floor, close);
+  pen(null);
+  view?.trace({
+    floor: m.floor, top: m.cut,
+    move: (q, tol) => { if (!draft) return; const s = q && snap(q, draft, zones().filter(shown), tol); pen(s ? s.at : null, !!s?.close); },
+    click: (q, tol) => {
+      if (!draft) return;
+      const s = snap(q, draft, zones().filter(shown), tol), last = draft.at(-1);
+      if (s.close) { void closeZone(); return; }
+      if (last && Math.hypot(last.x - s.at.x, last.y - s.at.y) < tol / 2) return;
+      draft.push(s.at); pen(null); hint();
+    },
+  });
+}
+async function closeZone() {
+  if (!draft || draft.length < 3 || !model) return;
+  const pts = draft, m = model; tracing(true);
+  if (!only(levelField(m.floor), pts).mask.some(Boolean)) { toast(L("Aucun sol couvert dans ce contour. Tracez la pièce à l'intérieur de la maison.", 'No covered floor inside this outline. Draw the room inside the house.')); return; }
+  const name = await ask({ title: L('Nouvelle pièce', 'New room'), text: L('Donnez-lui un nom pour la retrouver dans les résultats.', 'Give it a name to find it in the results.'), label: L('Nom de la pièce', 'Room name'), value: `${L('Pièce', 'Room')} ${zones().length + 1}`, ok: L('Ajouter', 'Add') });
+  if (name === null || model !== m) return;
+  snapshot();
+  const z: Zone = { id: uid(), name: name.trim().slice(0, 60) || L('Pièce', 'Room'), model: m.name, unit: m.unit, up: m.up, floor: m.floor, pts };
+  p.zones = [...p.zones, z]; zoneSel = z.id; persist(); drawZones(); results();
+}
+$('#zone').addEventListener('click', () => tracing(!draft));
 const levelFloor = (l: Level) => l.floor + 0.02;
 $('#results').addEventListener('click', (e) => { const c = (e.target as HTMLElement).closest<HTMLElement>('[data-card]'); if (c) setLevel(Number(c.dataset.card)); });
 
@@ -327,7 +400,7 @@ function hint(t: Tool = editor.tool) {
     map: L('Glissez la carte pour amener votre maison sous le plan. Molette pour zoomer, « Tourner la maison » pour aligner.', 'Drag the map to bring your house under the plan. Scroll to zoom, “Turn the house” to align.'),
     scale: L('Cliquez deux points dont vous connaissez la distance réelle, par exemple les deux bouts d\'une cote.', 'Click two points whose real distance you know, such as both ends of a dimension line.'),
   };
-  $('#hint').textContent = tab === 'plan' ? T[t] : '';
+  $('#hint').textContent = tab === 'plan' ? T[t] : !draft ? '' : draft.length < 3 ? L("Cliquez les angles de la pièce, sur les murs. Glissez pour tourner la vue, Échap pour arrêter.", 'Click the corners of the room, on the walls. Drag to turn the view, Esc to stop.') : L('Cliquez le premier angle, ou appuyez sur Entrée, pour fermer la pièce. Retour arrière efface le dernier.', 'Click the first corner, or press Enter, to close the room. Backspace removes the last one.');
 }
 function syncForm() {
   inp('gps').value = `${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}`; inp('date').value = p.date;
@@ -336,7 +409,7 @@ function syncForm() {
   $('#gps-note').textContent = `${L('Heure locale :', 'Local time:')} ${timezone(p.lat, p.lon).replace(/_/g, ' ')}${isDst(p.date, timezone(p.lat, p.lon)) ? L(', heure d\'été', ', daylight saving') : ''}`;
   const n = ((p.north % 360) + 360) % 360; inp('north').value = String(Math.round(n)); $('#needle').setAttribute('transform', `rotate(${n})`); $('#dial').setAttribute('aria-valuenow', String(Math.round(n)));
   $('#plan-box').hidden = !p.plan; if (p.plan) inp('opacity').value = String(p.plan.opacity);
-  $('#model-box').hidden = !model; $('#aim-box').hidden = !!model; $('#tools').hidden = tab !== 'plan'; $('#zoom').hidden = false;
+  $('#model-box').hidden = !model; $('#aim-box').hidden = !!model; $('#zone').hidden = !model || tab !== '3d'; $('#tools').hidden = tab !== 'plan'; $('#zoom').hidden = false;
   levelBar();
   $('#osm').hidden = !mapOn && !nearOn; $('#contours').hidden = !mapOn; $('#contours').setAttribute('aria-pressed', String(contours)); $('#dem').hidden = !(mapOn && contours) && !nearOn; $('#near').setAttribute('aria-pressed', String(nearOn)); nearNote(); $('#map').setAttribute('aria-pressed', String(mapOn)); $('[data-tool=map]').hidden = !mapOn;
   const seasons = L('Printemps Été Automne Hiver', 'Spring Summer Autumn Winter').split(' '), y = p.date.slice(0, 4), S = p.lat >= 0 ? seasons : [...seasons.slice(2), ...seasons.slice(0, 2)], n365 = yearDays();
@@ -477,7 +550,7 @@ function setLevel(i: number | null) {
   if (l) { model.floor = levelFloor(l); model.cut = l.ceiling - 0.03; } else model.cut = model.height;
   inp('m-floor').value = String(Math.round(model.floor * 100) / 100); inp('m-cut').value = String(Math.round(model.cut * 100) / 100);
   view.cut(l ? model.cut : null); view.focus(l ? (l.floor + l.ceiling) / 2 : model.height / 2);
-  levelBar(); heavy();
+  if (draft) tracing(true); drawZones(); levelBar(); heavy();
 }
 $('#levels').addEventListener('click', (e) => {
   const id = (e.target as HTMLElement).dataset.level; if (!id) return;
@@ -582,7 +655,11 @@ $('#undo').addEventListener('click', doUndo);
 $('#zoom').addEventListener('click', (e) => { const z = (e.target as HTMLElement).dataset.z; if (z === undefined) return; if (tab === '3d') { if (z === '0') view?.fit(); else view?.dolly(Number(z)); } else if (z === '0') editor.fit(); else editor.zoomAt(Number(z)); });
 window.addEventListener('keydown', (e) => {
   if ($<HTMLDialogElement>('#dlg').open || (isField(e.target) && !(e.target instanceof HTMLButtonElement))) return;
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); doUndo(); }
+  const back = () => { draft!.pop(); view?.setPen(draft!, model?.floor ?? 0); hint(); };
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (draft?.length) back(); else { doUndo(); drawZones(); } }
+  else if (draft && e.key === 'Escape') { if (draft.length) tracing(true); else tracing(false); }
+  else if (draft && e.key === 'Enter' && !(e.target instanceof HTMLButtonElement && e.target.id !== 'zone')) { if (draft.length > 2) { e.preventDefault(); void closeZone(); } }
+  else if (draft && (e.key === 'Backspace' || e.key === 'Delete')) { e.preventDefault(); back(); }
   else if (tab === 'plan' && e.key === 'Escape') editor.escape();
   else if (tab === 'plan' && (e.key === 'Delete' || e.key === 'Backspace')) editor.remove();
 });
@@ -592,6 +669,7 @@ function getView(): Promise<View3D> {
   return (viewLoading ??= import('./view3d').then(({ View3D }) => { view = new View3D($('#view3d')); view.build(p, scene); drawNear(); view.fit(); return view; }).catch((e) => { viewLoading = null; throw e; }));
 }
 async function setTab(t: 'plan' | '3d') {
+  if (draft && t !== '3d') tracing(false);
   tab = t; $('#plan').toggleAttribute('hidden', t !== 'plan'); $('#view3d').hidden = t !== '3d'; $('#tip').hidden = true;
   syncForm(); hint();
   if (t === '3d') { try { const first = !view, v = await getView(); if (first) v.fit(); } catch { toast(L('La vue 3D n\'a pas pu démarrer : WebGL semble indisponible dans ce navigateur.', 'The 3D view could not start: WebGL seems unavailable in this browser.')); tab = 'plan'; $('#plan').hidden = false; $('#view3d').hidden = true; syncForm(); return; } }
@@ -636,7 +714,10 @@ onFile('f-model', async (f) => {
   const v = await getView();
   await v.load(f);
   const s = v.size(), m = Math.max(s.x, s.y, s.z), unit = m > 3000 ? 0.001 : m > 100 ? 0.01 : 1, up: UpAxis = /\.stl$/i.test(f.name) ? 'z' : 'y';
-  model = { name: f.name, floor: 0.3, cut: 0, unit, up, height: 0, hours: null, levels: [], level: null };
+  if (draft) tracing(false);
+  // Des pièces déjà tracées sur ce fichier indiquent les bons réglages.
+  const known = p.zones.find((z) => z.model === f.name);
+  model = { name: f.name, floor: 0.3, cut: 0, unit: known?.unit ?? unit, up: known?.up ?? up, height: 0, hours: null, levels: [], level: null };
   try { placeModel(); } catch (e) { dropModel(); throw e; }
   outF = null; await setTab('3d'); v.fit(); setLevel(model!.level);
 });
@@ -658,7 +739,7 @@ function placeModel() {
 for (const id of ['m-unit', 'm-up']) $('#' + id).addEventListener('change', () => { if (!model) return; model.unit = Number($<HTMLSelectElement>('#m-unit').value); model.up = $<HTMLSelectElement>('#m-up').value as UpAxis; placeModel(); view?.fit(); setLevel(model.level); });
 inp('m-floor').addEventListener('change', () => { const v = inp('m-floor').valueAsNumber; if (model && Number.isFinite(v)) { model.floor = v; heavy(); } });
 inp('m-cut').addEventListener('change', () => { const v = inp('m-cut').valueAsNumber; if (model && Number.isFinite(v)) { model.cut = v; view?.cut(v < model.height - 0.005 ? v : null); } });
-function dropModel() { if (!model) return; model = null; outF = null; view?.unload(); geometry(true); view?.fit(); syncForm(); }
+function dropModel() { if (!model) return; tracing(false); model = null; drawZones(); outF = null; view?.unload(); geometry(true); view?.fit(); syncForm(); }
 $('#drop-model').addEventListener('click', dropModel);
 inp('opacity').addEventListener('input', () => { if (p.plan) { p.plan.opacity = Number(inp('opacity').value); editor.draw(); persist(); } });
 for (const [id, k, f] of [['tree-h', 'h', 1], ['tree-d', 'r', 0.5]] as const) inp(id).addEventListener('change', () => { const e = inp(id), v = e.valueAsNumber; if (Number.isFinite(v)) brush[k] = Math.min(Number(e.max), Math.max(Number(e.min), v)) * f; e.value = String(brush[k] / f); });

@@ -30,6 +30,8 @@ The site is fully static: no server, no database, no access key.
 3. Choose the date and time, or run through them with **Play**. Clicking above the day slider keeps the clock time fixed when the date changes; clicking below ties it to the sun, between sunrise, solar noon and sunset.
 4. Choose what to show on the floor: patches of **Sun** at the chosen time, **Hours** of sun during the day, the sunniest **Times** of day, or **Light** in lux.
 
+On an imported 3D model, **Draw a room** outlines your own rooms. Pick a level, click the corners on the walls, then close the outline by clicking the first corner or pressing Enter. Each room gets its own hours of sun, floor figures and chart of the year, whatever level is shown. Clicking a room in the results takes you to its level.
+
 **FR / EN**, at the top right, switches language. The first visit follows the browser's language, and the choice is then remembered.
 
 Things that cast shadows:
@@ -75,7 +77,7 @@ Everything is computed in the browser; plans and models are never sent anywhere.
 - Forest is painted on the plan, not on an imported model.
 - Hours of sun assume a clear sky; there is no weather data.
 - Lux values are an order of magnitude. Altitude has no effect on the strength of the sun.
-- An imported 3D model is not kept once the page is closed.
+- An imported 3D model is not kept once the page is closed. The rooms drawn on it are: they come back when you import a file with the same name.
 
 How it works inside, and why, is in [AGENTS.md](AGENTS.md).
 

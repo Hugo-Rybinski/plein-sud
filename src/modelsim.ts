@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshBVH } from 'three-mesh-bvh';
-import { type DayMaps, type Field, MARGIN, STEP, dayMaps, lightOn, planDir, withinMargin } from './sim';
+import { type DayMaps, type Field, MARGIN, STEP, type Span, dayMaps, lightOn, planDir, spansWhere, withinMargin } from './sim';
 import { type DaySun, type Sun, outdoorLux } from './sun';
 import type { Sky } from './model';
 import { L, Notice } from './i18n';
@@ -128,6 +128,23 @@ export class ModelSim {
     const lit = this.litBy(base, y, sun, north);
     for (let c = 0; c < base.data.length; c++) if (base.mask[c]) base.data[c] = lit(c) ? 1 : 0;
     return base;
+  }
+  /** Plages où le soleil entre dans une pièce : on le cherche dans tout son volume, car bas sur l'horizon il touche les murs et non le sol. */
+  spans(y: number, pts: { x: number; y: number }[], day: DaySun, north: number, step: number): Span[] {
+    const need = Math.max(1, Math.round(pts.length * 3 * 0.01));
+    return spansWhere(day, (sun) => {
+      const d = ModelSim.dir(sun, north), near = this.near?.blocks(sun); let n = 0;
+      for (const p of pts) for (const h of [0.1, 0.9, 1.7]) if (!near?.(p.x, p.y, y + h) && !this.blocked(p.x, y + h, p.y, d) && ++n >= need) return true;
+      return false;
+    }, step);
+  }
+  /** Point du modèle visé par un rayon, sans ce qui dépasse de la hauteur de coupe ; à défaut, le sol. */
+  pick(ray: THREE.Ray, top: number, floor: number): { x: number; y: number } | null {
+    const plane = (h: number) => ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -h), new THREE.Vector3());
+    const ground = plane(floor); if (!ground) return null;
+    const start = ray.origin.y > top ? plane(top) : ray.origin; if (!start) return null;
+    const h = this.hit(start.x, start.y, start.z, ray.direction);
+    return h && h.point.y > floor ? { x: h.point.x, y: h.point.z } : { x: ground.x, y: ground.z };
   }
   hours(y: number, day: DaySun, north: number, step = STEP * 2): DayMaps {
     const f = this.empty(y);
