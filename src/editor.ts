@@ -7,7 +7,7 @@ import { drawContours } from './terrain';
 import type { Solid } from './near';
 import { roofHeights, roofPoint, roofSolid } from './roof';
 
-export type Tool = 'select' | 'wall' | 'partition' | 'window' | 'door' | 'obstacle' | 'scale' | 'map' | 'forest' | 'aim' | 'roof';
+export type Tool = 'select' | 'wall' | 'partition' | 'window' | 'door' | 'obstacle' | 'scale' | 'map' | 'forest' | 'aim' | 'roof' | 'house';
 export type Selection = { type: 'wall' | 'opening' | 'roof'; id: string } | null;
 type P = { x: number; y: number };
 
@@ -25,6 +25,8 @@ export interface EditorHost {
   /** Réglages du pinceau de forêt. */
   brush: () => { r: number; h: number; erase: boolean };
   moveMap: (east: number, north: number, final: boolean) => void;
+  /** Déplace la maison seule de (dx, dy) mètres du plan ; la carte, les arbres et les obstacles restent en place. */
+  moveHouse: (dx: number, dy: number, final: boolean) => void;
   begin: () => void;
   edited: (final: boolean) => void;
   selected: (s: Selection) => void;
@@ -47,7 +49,7 @@ export class Editor {
   /** Second angle d'un toit en cours de tracé. */
   private side: P | null = null;
   private start: P | null = null; private hover: P | null = null; private snapped = false;
-  private drag: null | { kind: 'pan'; x: number; y: number; ox: number; oy: number } | { kind: 'end'; ends: { w: Wall; e: 'a' | 'b' }[]; began: boolean } | { kind: 'open'; o: Opening; began: boolean } | { kind: 'roof'; r: Roof; /** Angle opposé, qui reste fixe. */ far: P; began: boolean } | { kind: 'map'; last: P } | { kind: 'forest'; began: boolean; last: P } = null;
+  private drag: null | { kind: 'pan'; x: number; y: number; ox: number; oy: number; /** Un simple clic pose la maison ici. */ drop?: boolean } | { kind: 'house'; last: P; began: boolean } | { kind: 'end'; ends: { w: Wall; e: 'a' | 'b' }[]; began: boolean } | { kind: 'open'; o: Opening; began: boolean } | { kind: 'roof'; r: Roof; /** Angle opposé, qui reste fixe. */ far: P; began: boolean } | { kind: 'map'; last: P } | { kind: 'forest'; began: boolean; last: P } = null;
   private img = new Image(); private imgSrc = '';
   private space = false;
 
@@ -56,7 +58,7 @@ export class Editor {
     this.img.onload = () => this.draw();
     canvas.addEventListener('pointerdown', (e) => this.down(e));
     canvas.addEventListener('pointermove', (e) => this.move(e));
-    canvas.addEventListener('pointerup', () => this.up());
+    canvas.addEventListener('pointerup', (e) => this.up(e));
     canvas.addEventListener('pointercancel', () => this.up());
     canvas.addEventListener('pointerleave', () => { this.hover = null; host.probe(null, 0, 0); this.draw(); });
     canvas.addEventListener('dblclick', () => { this.start = null; this.draw(); });
@@ -73,7 +75,7 @@ export class Editor {
 
   setTool(t: Tool) { this.tool = t; this.start = null; if (t !== 'select') this.select(null); this.canvas.style.cursor = this.cursor(); this.host.toolChanged(t); this.draw(); }
   select(s: Selection) { this.sel = s; this.host.selected(s); this.draw(); }
-  private cursor() { return this.tool === 'select' ? 'default' : this.tool === 'map' ? 'grab' : 'crosshair'; }
+  private cursor() { return this.tool === 'select' ? 'default' : this.tool === 'map' ? 'grab' : this.tool === 'house' ? 'pointer' : 'crosshair'; }
   escape() { if (this.start) { this.start = null; this.draw(); } else if (this.tool !== 'select') this.setTool('select'); else this.select(null); }
   remove() {
     if (!this.sel) return;
@@ -162,6 +164,11 @@ export class Editor {
     if (e.button === 1 || (e.button === 0 && this.space)) { this.pan(e); return; }
     if (e.button !== 0) return;
     if (this.tool === 'map') { this.drag = { kind: 'map', last: this.world(e) }; this.canvas.style.cursor = 'grabbing'; return; }
+    if (this.tool === 'house') {
+      if (this.onHouse(e)) { this.drag = { kind: 'house', last: { x: e.offsetX, y: e.offsetY }, began: false }; this.canvas.style.cursor = 'grabbing'; }
+      else { this.pan(e); if (this.drag?.kind === 'pan') this.drag.drop = true; }
+      return;
+    }
     if (this.tool === 'forest') { const q = this.world(e); this.drag = { kind: 'forest', began: false, last: q }; this.paint(q); return; }
     const p = this.host.project(), q = this.world(e), tol = 9 / this.zoom;
     if (this.tool === 'select') {
@@ -236,6 +243,16 @@ export class Editor {
     if (next !== p.forest && !(erase && next.length === p.forest.length)) { if (!d.began) { this.host.begin(); d.began = true; } p.forest = next; }
     this.draw();
   }
+  /** Emprise de la maison sur le plan, ou à défaut celle de l'image importée. */
+  private houseBox() {
+    const p = this.host.project(), w = p.walls.filter((v) => v.kind !== 'obstacle'), l = p.plan, at = this.host.map()?.at ?? { x: 0, y: 0 };
+    const xs = w.length ? w.flatMap((v) => [v.ax, v.bx]) : l ? [l.x, l.x + l.w * l.scale] : [at.x], ys = w.length ? w.flatMap((v) => [v.ay, v.by]) : l ? [l.y, l.y + l.h * l.scale] : [at.y];
+    return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+  }
+  /** Avec une marge, pour pouvoir saisir la maison même minuscule sur une carte dézoomée. */
+  private onHouse(e: PointerEvent) { const b = this.houseBox(), q = this.world(e), m = 14 / this.zoom; return q.x > b.x0 - m && q.x < b.x1 + m && q.y > b.y0 - m && q.y < b.y1 + m; }
+  /** Décale la vue, pour que la carte reste immobile à l'écran quand la maison avance. */
+  shift(dx: number, dy: number) { this.ox += dx * this.zoom; this.oy += dy * this.zoom; }
   private pan(e: PointerEvent) { this.drag = { kind: 'pan', x: e.offsetX, y: e.offsetY, ox: this.ox, oy: this.oy }; this.canvas.style.cursor = 'grabbing'; }
   private move(e: PointerEvent) {
     const q = this.world(e), d = this.drag;
@@ -247,6 +264,12 @@ export class Editor {
       return;
     }
     if (d?.kind === 'forest') { this.hover = q; this.paint(q); return; }
+    if (d?.kind === 'house') {
+      const dx = (e.offsetX - d.last.x) / this.zoom, dy = (e.offsetY - d.last.y) / this.zoom; if (!dx && !dy) return;
+      if (!d.began) { this.host.begin(); d.began = true; }
+      d.last = { x: e.offsetX, y: e.offsetY }; this.shift(dx, dy); this.host.moveHouse(dx, dy, false);
+      return;
+    }
     if (d) {
       if (!d.began) { this.host.begin(); d.began = true; }
       if (d.kind === 'end') { const s = this.snap(q, e.altKey, new Set(d.ends.map((v) => v.w)), null); for (const v of d.ends) if (v.e === 'a') { v.w.ax = s.x; v.w.ay = s.y; } else { v.w.bx = s.x; v.w.by = s.y; } }
@@ -258,15 +281,21 @@ export class Editor {
       this.host.edited(false);
       return;
     }
-    this.hover = this.tool === 'select' || this.tool === 'map' || this.tool === 'forest' ? q : this.tool === 'window' || this.tool === 'door' ? q : this.snap(q, e.altKey || this.tool === 'scale' || this.tool === 'aim');
+    if (this.tool === 'house') this.canvas.style.cursor = this.onHouse(e) ? 'grab' : this.cursor();
+    this.hover = this.tool === 'select' || this.tool === 'map' || this.tool === 'house' || this.tool === 'forest' ? q : this.tool === 'window' || this.tool === 'door' ? q : this.snap(q, e.altKey || this.tool === 'scale' || this.tool === 'aim');
     this.host.probe(this.tool === 'select' || this.tool === 'map' ? this.host.probeAt(q.x, q.y) : null, e.offsetX, e.offsetY);
     this.draw();
   }
-  private up() {
+  private up(e?: PointerEvent) {
     const d = this.drag; this.drag = null;
     // La flèche se trace en deux clics ou d'un seul geste.
     if (!d && this.tool === 'aim' && this.start && this.hover && Math.hypot(this.hover.x - this.start.x, this.hover.y - this.start.y) * this.zoom > 20) { this.aim(this.hover); return; }
     if (d?.kind === 'pan') this.canvas.style.cursor = this.cursor();
+    if (d?.kind === 'pan' && d.drop && e && Math.hypot(e.offsetX - d.x, e.offsetY - d.y) < 4) {
+      const b = this.houseBox(), q = this.world(e), dx = q.x - (b.x0 + b.x1) / 2, dy = q.y - (b.y0 + b.y1) / 2;
+      this.host.begin(); this.shift(dx, dy); this.host.moveHouse(dx, dy, true); return;
+    }
+    if (d?.kind === 'house') { this.canvas.style.cursor = 'grab'; if (d.began) this.host.moveHouse(0, 0, true); return; }
     if (d?.kind === 'map') { this.canvas.style.cursor = this.cursor(); this.host.moveMap(0, 0, true); return; }
     if (d && d.kind !== 'pan' && d.began) { this.clampOpenings(); this.host.edited(true); }
   }
@@ -283,7 +312,7 @@ export class Editor {
     ctx.fillStyle = '#eef2f7'; ctx.fillRect(0, 0, W, H);
     const X = (x: number) => this.ox + x * z, Y = (y: number) => this.oy + y * z;
     // Pendant le placement, la carte doit rester lisible à travers la maison.
-    const map = this.host.map(), placing = this.tool === 'map', outer = placing ? null : this.host.outer();
+    const map = this.host.map(), placing = this.tool === 'map' || this.tool === 'house', outer = placing ? null : this.host.outer();
     if (map) {
       ctx.save(); ctx.translate(X(map.at.x), Y(map.at.y)); ctx.rotate((p.north * Math.PI) / 180); ctx.scale(z, z); ctx.imageSmoothingEnabled = true;
       // Rectangle visible ramené dans le repère de la carte, tournée vers le nord.
@@ -362,9 +391,10 @@ export class Editor {
     }
     if (sc) for (const m of sc.rooms) if (Math.sqrt(m.area) * z > 55) { this.label(m.name, X(m.cx), Y(m.cy) - 8, INK, 600); this.label(`${fmt(m.area, 1)} m²`, X(m.cx), Y(m.cy) + 9, '#46536b'); }
 
+    if (map && placing) { const b = this.houseBox(); if (Math.max(b.x1 - b.x0, b.y1 - b.y0) * z < 24) { ctx.strokeStyle = BLUE; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(X((b.x0 + b.x1) / 2), Y((b.y0 + b.y1) / 2), 14, 0, 2 * Math.PI); ctx.stroke(); } }
     const h = this.hover;
     if (h && this.tool === 'forest') { const b = this.host.brush(); ctx.strokeStyle = b.erase ? '#b3261e' : '#22602f'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(X(h.x), Y(h.y), b.r * z, 0, 2 * Math.PI); ctx.stroke(); }
-    else if (h && this.tool !== 'select' && this.tool !== 'map') {
+    else if (h && this.tool !== 'select' && this.tool !== 'map' && this.tool !== 'house') {
       if (this.tool === 'window' || this.tool === 'door') { const hit = this.wallAt(h, 16 / z); if (hit && hit.w.kind !== 'obstacle') this.dot(X(hit.w.ax + ((hit.w.bx - hit.w.ax) * hit.s) / wallLength(hit.w)), Y(hit.w.ay + ((hit.w.by - hit.w.ay) * hit.s) / wallLength(hit.w)), 6); }
       else {
         if (this.start && this.tool === 'aim') this.arrow(X(this.start.x), Y(this.start.y), X(h.x), Y(h.y), '#b3261e', this.host.aimName());

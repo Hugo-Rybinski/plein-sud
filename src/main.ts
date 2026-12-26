@@ -1,6 +1,6 @@
 import { roofHeights, roofSolid } from './roof';
 import { type Opening, type Project, ROOF_SHAPES, type Zone, emptyProject, parseProject, sampleProject, uid, wallLength } from './model';
-import { type DayMaps, type Field, PERIODS, type Room, type Scene, type Span, MARGIN, buildScene, hoursField, instantField, northFrom, labelAt, luxField, outdoorHours, outdoorInstant, outdoorLight, outdoorSpans, pointSpans, roomSpans, skyField, spanHours } from './sim';
+import { type DayMaps, type Field, PERIODS, type Room, type Scene, type Span, MARGIN, buildScene, hoursField, instantField, northFrom, planDir, labelAt, luxField, outdoorHours, outdoorInstant, outdoorLight, outdoorSpans, pointSpans, roomSpans, skyField, spanHours } from './sim';
 import { type DaySun, type Sun, dayPosition, daySun, isDst, minuteAt, timezone } from './sun';
 import { Editor, type Selection, type Tool, fmt, isField } from './editor';
 import { type Mode, PERIOD_RGB, SUN_RGB, cssRamp, paintField, paintOutdoor, scale, setOutdoorScale } from './colors';
@@ -64,7 +64,7 @@ function ask(o: { title: string; text: string; ok: string; no?: string; label?: 
 inp('dlg-i').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#dlg-ok').click(); } });
 
 const editor = new Editor($<HTMLCanvasElement>('#plan'), {
-  project: () => p, scene: () => scene, overlay: () => (model ? null : overlay), sun: () => ({ now, path }), northGrid: () => grid, outer: () => (model ? null : outer), map: () => (mapOn && !model ? { geo: p, at: anchor(), contours } : null), moveMap,
+  project: () => p, scene: () => scene, overlay: () => (model ? null : overlay), sun: () => ({ now, path }), northGrid: () => grid, outer: () => (model ? null : outer), map: () => (mapOn && !model ? { geo: p, at: anchor(), contours } : null), moveMap, moveHouse,
   near: () => { if (!around?.solids.length || model) return null; const [dx, dy] = offset(p, aroundAt); return { solids: around.solids, at: anchor(), dx, dy }; },
   brush: () => brush, aimName,
   aimed: (dx, dy) => {
@@ -111,15 +111,17 @@ let bearing = 0;
 function aimName() { const o = $<HTMLSelectElement>('#aim-dir').selectedOptions[0]; return o?.value ? o.textContent! : `${bearing}°`; }
 const lux = (v: number) => fmt(v < 100 ? Math.round(v) : v < 1000 ? Math.round(v / 10) * 10 : Math.round(v / 100) * 100);
 
-function snapshot() { undo.push(JSON.stringify({ ...p, plan: p.plan ? { ...p.plan, src: '' } : null })); if (undo.length > 60) undo.shift(); $<HTMLButtonElement>('#undo').disabled = false; }
+function snapshot() { undo.push(JSON.stringify({ ...p, moved: editor.tool === 'house', plan: p.plan ? { ...p.plan, src: '' } : null })); if (undo.length > 60) undo.shift(); $<HTMLButtonElement>('#undo').disabled = false; }
 function doUndo() {
   const s = undo.pop(); if (!s) return;
-  const q = JSON.parse(s) as Project, src = p.plan?.src;
-  // Les réglages de lieu et d'heure ne font pas partie de l'historique du dessin.
+  const q = JSON.parse(s) as Project & { moved: boolean }, src = p.plan?.src;
+  // Les réglages de lieu et d'heure ne font pas partie de l'historique du dessin, sauf si la maison a été déplacée sur la carte.
   p.walls = q.walls; p.openings = q.openings; p.names = q.names; p.roofs = q.roofs; p.forest = q.forest; p.zones = q.zones;
   if (q.plan && src && p.plan) p.plan = { ...q.plan, src, opacity: p.plan.opacity };
   $<HTMLButtonElement>('#undo').disabled = !undo.length;
-  editor.select(null); geometry(true);
+  editor.select(null);
+  if (q.moved) { const [e, s] = offset(p, q), a = planDir(Math.PI / 2, p.north), b = planDir(Math.PI, p.north); editor.shift(e * a[0] + s * b[0], e * a[1] + s * b[1]); setPlace(q.lat, q.lon); }
+  geometry(true);
 }
 
 // ---- Chaîne de calcul ----
@@ -415,7 +417,8 @@ function hint(t: Tool = editor.tool) {
     forest: '',
     roof: L('Cliquez deux angles de la maison le long d\'un mur, puis le côté opposé. Pour une maison en L, tracez deux toits.', 'Click two corners of the house along one wall, then the opposite side. For an L-shaped house, draw two roofs.'),
     aim: L(`Tracez sur le plan une flèche qui pointe vers : ${aimName()}.`, `Draw an arrow on the plan that points to: ${aimName()}.`),
-    map: L('Glissez la carte pour amener votre maison sous le plan. Molette pour zoomer, « Tourner la maison » pour aligner.', 'Drag the map to bring your house under the plan. Scroll to zoom, “Turn the house” to align.'),
+    house: L('Glissez la maison à sa place, ou cliquez là où la poser. Glissez à côté pour parcourir la carte. Arbres et obstacles restent sur le terrain.', 'Drag the house into place, or click where to put it. Drag elsewhere to look around the map. Trees and obstacles stay on the land.'),
+    map: L('Glissez la carte pour amener votre maison sous le plan, arbres et obstacles compris. Molette pour zoomer, « Tourner la maison » pour aligner.', 'Drag the map to bring your house under the plan, trees and obstacles included. Scroll to zoom, “Turn the house” to align.'),
     scale: L('Cliquez deux points dont vous connaissez la distance réelle, par exemple les deux bouts d\'une cote.', 'Click two points whose real distance you know, such as both ends of a dimension line.'),
   };
   $('#hint').textContent = tab === 'plan' ? T[t] : !draft ? '' : draft.length < 3 ? L("Cliquez les angles de la pièce, sur les murs. Glissez pour tourner la vue, Échap pour arrêter.", 'Click the corners of the room, on the walls. Drag to turn the view, Esc to stop.') : L('Cliquez le premier angle, ou appuyez sur Entrée, pour fermer la pièce. Retour arrière efface le dernier.', 'Click the first corner, or press Enter, to close the room. Backspace removes the last one.');
@@ -429,7 +432,7 @@ function syncForm() {
   $('#plan-box').hidden = !p.plan; if (p.plan) inp('opacity').value = String(p.plan.opacity);
   $('#model-box').hidden = !model; $('#aim-box').hidden = !!model; $('#zone').hidden = !model || tab !== '3d'; $('#tools').hidden = tab !== 'plan'; $('#zoom').hidden = false;
   levelBar();
-  $('#osm').hidden = !mapOn && !nearOn; $('#contours').hidden = !mapOn; $('#contours').setAttribute('aria-pressed', String(contours)); $('#dem').hidden = !(mapOn && contours) && !nearOn && !reliefOn; $('#relief').setAttribute('aria-pressed', String(reliefOn)); $('#near').setAttribute('aria-pressed', String(nearOn)); nearNote(); $('#map').setAttribute('aria-pressed', String(mapOn)); $('[data-tool=map]').hidden = !mapOn;
+  $('#osm').hidden = !mapOn && !nearOn; $('#contours').hidden = !mapOn; $('#contours').setAttribute('aria-pressed', String(contours)); $('#dem').hidden = !(mapOn && contours) && !nearOn && !reliefOn; $('#relief').setAttribute('aria-pressed', String(reliefOn)); $('#near').setAttribute('aria-pressed', String(nearOn)); nearNote(); $('#map').setAttribute('aria-pressed', String(mapOn)); $('[data-tool=map]').hidden = $('[data-tool=house]').hidden = !mapOn;
   const seasons = L('Printemps Été Automne Hiver', 'Spring Summer Autumn Winter').split(' '), y = p.date.slice(0, 4), S = p.lat >= 0 ? seasons : [...seasons.slice(2), ...seasons.slice(0, 2)], n365 = yearDays();
   inp('doy').max = String(n365); inp('doy').value = String(doy());
   const label = dayMonth(p.date);
@@ -553,7 +556,7 @@ onTileFailure(() => toast(L('La carte OpenStreetMap ne répond pas. Vérifiez la
 function setMapOn(on: boolean) {
   mapOn = on; localStorage.setItem('plein-sud-carte', on ? '1' : '0');
   // Fige le point d'attache, pour que la carte ne glisse pas quand on modifie les murs.
-  if (on) { resetTiles(); p.anchor ??= anchor(); persist(); } else if (editor.tool === 'map') editor.setTool('select');
+  if (on) { resetTiles(); p.anchor ??= anchor(); persist(); } else if (editor.tool === 'map' || editor.tool === 'house') editor.setTool('select');
   syncForm(); groundMap();
   if (!on && tab === 'plan') editor.fit(); else time();
 }
@@ -561,7 +564,15 @@ function moveMap(east: number, north: number, final: boolean) {
   if (final) { setPlace(p.lat, p.lon); return; }
   Object.assign(p, moved(p, east, north)); inp('gps').value = `${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}`; editor.draw();
 }
-$('#map').addEventListener('click', () => { setMapOn(!mapOn); if (mapOn && tab === 'plan') { editor.setTool('map'); editor.zoomAt(0.3); } });
+function moveHouse(dx: number, dy: number, final: boolean) {
+  const e = planDir(Math.PI / 2, p.north), n = planDir(0, p.north);
+  // Le plan reste attaché à la maison : ce qui appartient au terrain y recule d'autant.
+  for (const w of p.walls) if (w.kind === 'obstacle') { w.ax -= dx; w.bx -= dx; w.ay -= dy; w.by -= dy; }
+  p.forest = p.forest.map((g) => ({ ...g, x: g.x - dx, y: g.y - dy }));
+  moveMap(dx * e[0] + dy * e[1], dx * n[0] + dy * n[1], false);
+  if (final) { moveMap(0, 0, true); geometry(true); }
+}
+$('#map').addEventListener('click', () => { setMapOn(!mapOn); if (mapOn && tab === 'plan') { editor.setTool('house'); editor.zoomAt(0.3); } });
 $('#contours').addEventListener('click', () => { contours = !contours; localStorage.setItem('plein-sud-courbes', contours ? '1' : '0'); if (contours) retryHeights(); syncForm(); editor.draw(); groundMap(); });
 onHeightFailure(() => toast(L('Les altitudes ne se chargent pas : les courbes de niveau seront incomplètes. Vérifiez la connexion, puis réactivez-les.', 'Elevations are not loading, so contour lines will be incomplete. Check your connection, then turn them on again.')));
 $('#outdoor').addEventListener('click', () => { outdoor = !outdoor; setOutdoorScale(outdoor); $('#outdoor').setAttribute('aria-pressed', String(outdoor)); syncForm(); time(); heavy(); });
