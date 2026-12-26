@@ -1,78 +1,82 @@
-# Plein Sud
+# <img src="public/logo.svg" alt="" width="32" height="32" /> Plein Sud
 
-Simule l'entrée du soleil dans une maison, et sur le terrain autour, à partir de son plan ou d'un modèle 3D, de ses coordonnées GPS et de la date.
+Simulates how sunlight enters a house, and falls on the ground around it, from its plan or a 3D model, its GPS coordinates and the date. The site is available in English and French.
 
-## Lancer le site
+## Run the site
 
-Il faut Node.js (développé avec la version 26).
+You need Node.js (developed with version 26).
 
 ```bash
 npm install
 npm run dev
 ```
 
-Ouvrez ensuite l'adresse affichée, en général http://localhost:5173.
+Then open the address shown, usually http://localhost:5173.
 
-| Commande | Effet |
+| Command | What it does |
 |---|---|
-| `npm run dev` | Site en local, rechargé à chaque modification |
-| `npm test` | Vérifie la position du soleil, les ombres et la lecture des données |
-| `npm run build` | Vérifie les types et produit la version à héberger dans `dist/` |
-| `npm run preview` | Sert `dist/` pour l'essayer |
-| `npm run exemples` | Régénère les fichiers de `exemples/` |
+| `npm run dev` | Local site, reloaded on every change |
+| `npm test` | Checks sun position, shadows, contour lines, translations and file reading |
+| `npm run build` | Checks types and writes the version to host to `dist/` |
+| `npm run preview` | Serves `dist/` so you can try it |
+| `npm run exemples` | Regenerates the files in `exemples/` |
 
-Le site est entièrement statique : il n'y a ni serveur, ni base de données, ni clé d'accès.
+The site is fully static: no server, no database, no access key.
 
-## Utilisation
+## How to use it
 
-1. **Importer un plan** (image ou PDF), régler l'échelle en cliquant deux points, puis tracer murs, fenêtres et portes. Ou **Importer un modèle 3D** (GLB, glTF, OBJ, STL).
-2. Indiquer les **coordonnées GPS** et tourner la maison pour l'orienter. **Carte** affiche OpenStreetMap dessous : il suffit de la glisser au bon endroit.
-3. Choisir la date et l'heure, ou les faire défiler avec **Lire**.
-4. Choisir ce qui s'affiche au sol : taches de **Soleil** à l'instant choisi, **Heures** de soleil dans la journée, **Moments** les plus ensoleillés, ou **Luminosité** en lux.
+1. **Import a plan** (image or PDF), set the scale by clicking two points, then draw walls, windows and doors. Or **Import a 3D model** (GLB, glTF, OBJ, STL).
+2. Enter the **GPS coordinates** and turn the house to face the right way. **Map** shows OpenStreetMap underneath: drag it into place. **Contour lines** then adds lines of equal elevation.
+3. Choose the date and time, or run through them with **Play**. Clicking above the day slider keeps the clock time fixed when the date changes; clicking below ties it to the sun, between sunrise, solar noon and sunset.
+4. Choose what to show on the floor: patches of **Sun** at the chosen time, **Hours** of sun during the day, the sunniest **Times** of day, or **Light** in lux.
 
-Ce qui fait de l'ombre autour :
+**FR / EN**, at the top right, switches language. The first visit follows the browser's language, and the choice is then remembered.
 
-- **Sol extérieur** étudie le terrain jusqu'à 30 m autour de la maison.
-- **Voisins et relief** ajoute les bâtiments d'OpenStreetMap à moins de 200 m et la ligne d'horizon jusqu'à 25 km. Le panneau de gauche dit combien de minutes de soleil le relief retire.
-- **Obstacle** trace un mur, une haie ou un immeuble absent de la carte.
-- **Forêt** peint des zones boisées au pinceau, avec la hauteur des arbres. Repasser avec une autre hauteur remplace les arbres.
+Things that cast shadows:
 
-Le projet est gardé dans le navigateur. **Enregistrer** en fait un fichier JSON, que **Ouvrir** relit.
+- **Outdoor ground** studies the land up to 30 m around the house.
+- **Neighbours and terrain** adds OpenStreetMap buildings within 200 m and the horizon up to 25 km away. The left panel says how many minutes of sun the terrain takes away.
+- **Obstacle** draws a wall, hedge or building that is missing from the map.
+- **Forest** paints wooded areas with a brush, at a chosen tree height. Painting again with another height replaces the trees.
 
-## Vie privée
+The project is kept in the browser. **Save** writes it to a JSON file, which **Open** reads back.
 
-Les calculs se font dans le navigateur ; le plan et le modèle ne sont jamais envoyés. Deux options, désactivées au départ, contactent des services extérieurs et leur révèlent l'endroit étudié :
+## Privacy
 
-| Option | Service | Reçoit |
+Everything is computed in the browser; plans and models are never sent anywhere. Three options, all off at first, contact outside services and reveal the place being studied:
+
+| Option | Service | Receives |
 |---|---|---|
-| Carte | tile.openstreetmap.org | La zone affichée |
-| Voisins et relief | overpass-api.de (bâtiments) | Les coordonnées, à un mètre près |
-| Voisins et relief | s3.amazonaws.com, jeu Terrain Tiles (altitudes) | La zone, à quelques kilomètres près |
+| Map | tile.openstreetmap.org | The area shown |
+| Contour lines | s3.amazonaws.com, Terrain Tiles dataset (elevations) | The area shown |
+| Neighbours and terrain | overpass-api.de (buildings) | The coordinates, to within a metre |
+| Neighbours and terrain | s3.amazonaws.com, Terrain Tiles dataset (elevations) | The area, to within a few kilometres |
 
-## Fichiers d'exemple
+## Example files
 
-`exemples/` contient une même maison en L dans chaque format :
+`exemples/` holds the same L-shaped house in every format:
 
-| Fichier | Bouton | À savoir |
+| File | Button | Good to know |
 |---|---|---|
-| `plan.png`, `plan.pdf` | Importer un plan | Cote de 10,30 m pour régler l'échelle, nord à 15° |
-| `maison.glb` | Importer un modèle 3D | En mètres, avec vitrage |
-| `maison-2-niveaux.glb` | Importer un modèle 3D | Étage, escalier et toit à deux pans, pour essayer la visite niveau par niveau |
-| `maison.obj` | Importer un modèle 3D | En centimètres |
-| `maison.stl` | Importer un modèle 3D | En millimètres, axe Z vertical |
-| `projet.json` | Ouvrir | Maison déjà tracée, à Lyon, le 21 décembre |
+| `plan.png`, `plan.pdf` | Import a plan | 10.30 m dimension line to set the scale, north at 15° |
+| `maison.glb` | Import a 3D model | In metres, with glazing |
+| `maison-2-niveaux.glb` | Import a 3D model | Upper floor, stairs and pitched roof, to try viewing level by level |
+| `maison.obj` | Import a 3D model | In centimetres |
+| `maison.stl` | Import a 3D model | In millimetres, Z axis up |
+| `projet.json` | Open | House already drawn, in Lyon, on 21 December |
 
-## Limites
+## Limits
 
-- Une maison tracée n'a qu'un niveau et un toit plat ; les modèles 3D peuvent en avoir plusieurs.
-- Le terrain est plat autour de la maison. La pente ne sert qu'à placer les voisins plus haut ou plus bas.
-- Beaucoup de bâtiments n'ont pas de hauteur dans OpenStreetMap. Ils prennent la hauteur médiane des voisins connus, ou 6 m.
-- Les arbres arrêtent toute la lumière, même en hiver. Ceux d'OpenStreetMap ne sont pas repris.
-- La forêt se peint sur le plan, pas sur un modèle importé.
-- Les heures de soleil supposent un ciel dégagé ; il n'y a pas de données météo.
-- Les lux sont un ordre de grandeur. L'altitude n'a pas d'effet sur l'intensité du soleil.
-- Le modèle 3D importé n'est pas gardé après fermeture de la page.
+- A drawn house has a single level and a flat roof; 3D models can have several levels.
+- The ground is flat around the house. Slope is only used to place neighbours higher or lower.
+- Contour lines come from fairly coarse elevations: they show the general slope, not the detail of a garden.
+- Many buildings have no height in OpenStreetMap. They get the median height of known neighbours, or 6 m.
+- Trees block all light, even in winter. Trees in OpenStreetMap are not used.
+- Forest is painted on the plan, not on an imported model.
+- Hours of sun assume a clear sky; there is no weather data.
+- Lux values are an order of magnitude. Altitude has no effect on the strength of the sun.
+- An imported 3D model is not kept once the page is closed.
 
-Le fonctionnement interne et les raisons des choix sont dans [AGENTS.md](AGENTS.md).
+How it works inside, and why, is in [AGENTS.md](AGENTS.md).
 
-Données : © les contributeurs d'OpenStreetMap ; altitudes [Terrain Tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
+Data: © OpenStreetMap contributors; elevations from [Terrain Tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).

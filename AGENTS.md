@@ -1,79 +1,92 @@
-# Guide pour travailler sur Plein Sud
+# Working on Plein Sud
 
-Contexte et décisions, pour une personne ou un agent qui reprend le code. L'usage du site est décrit dans [README.md](README.md).
+Context and decisions, for a person or an agent picking up the code. How to use the site is described in [README.md](README.md).
 
-## Démarrer
+## Getting started
 
 ```bash
 npm install
-npm run dev -- --port 5183 --strictPort   # même port que .claude/launch.json
-npx tsc --noEmit && npm test              # à passer avant chaque commit
+npm run dev -- --port 5183 --strictPort   # same port as .claude/launch.json
+npx tsc --noEmit && npm test              # run before every commit
 ```
 
-Vite, TypeScript strict sans framework, three.js, three-mesh-bvh, pdfjs-dist, tz-lookup, vitest. L'interface, les commentaires et les tests sont en français, dans une langue simple.
+Vite, strict TypeScript with no framework, three.js, three-mesh-bvh, pdfjs-dist, tz-lookup, vitest.
+
+## Languages
+
+- `README.md` and `AGENTS.md` are in English only. Code comments and test names are in French, in plain wording.
+- The interface exists in French and English. Every visible string must have both.
+- In code, write `L('Mur', 'Wall')`, evaluated when displayed and never stored in a constant at load time, or it would not follow a language change.
+- Fixed text in `index.html` stays in French; its English version goes in `PAGE` (`src/i18n.ts`). `tests/i18n.test.ts` fails if one is missing or unused.
+- Errors meant for the user are thrown as `Notice`, with a translated message. Any other error gets a generic message.
+- Names typed by the user are never translated. Only the untouched example house changes its room names.
 
 ## Code
 
-| Fichier | Rôle |
+| File | Role |
 |---|---|
-| `src/model.ts` | Type `Project`, exemple de départ, relecture défensive (`parseProject`) |
-| `src/sun.ts` | Position du soleil (NOAA), fuseau, lever et coucher, éclairement extérieur (IES) |
-| `src/sim.ts` | Maison tracée : pièces, soleil dedans et dehors, heures, lux |
-| `src/modelsim.ts` | Modèle importé : lancer de rayons, détection des niveaux, mêmes cartes |
-| `src/near.ts` | Alentours : bâtiments, relief, arbres du pinceau, et leurs ombres (`Around`) |
-| `src/osm.ts` | Projection Mercator et tuiles de la carte |
-| `src/editor.ts` | Dessin du plan sur canvas et outils |
-| `src/view3d.ts` | Scène three.js |
-| `src/colors.ts` | Palettes et peinture des cartes |
-| `src/main.ts` | État, interface, enchaînement des calculs |
+| `src/model.ts` | `Project` type, starting example, defensive reading (`parseProject`) |
+| `src/sun.ts` | Sun position (NOAA), time zone, sunrise and sunset, outdoor illuminance (IES) |
+| `src/sim.ts` | Drawn house: rooms, sun indoors and outdoors, hours, lux |
+| `src/modelsim.ts` | Imported model: ray casting, level detection, same maps |
+| `src/near.ts` | Surroundings: buildings, terrain, painted trees, and their shadows (`Around`) |
+| `src/osm.ts` | Mercator projection and map tiles |
+| `src/terrain.ts` | Elevation tiles and contour lines |
+| `src/editor.ts` | Plan drawing on canvas, and tools |
+| `src/view3d.ts` | three.js scene |
+| `src/colors.ts` | Palettes and map painting |
+| `src/i18n.ts` | Current language, translations, compass and date wording |
+| `src/main.ts` | State, interface, order of computations |
+| `public/logo.svg` | Logo, used in the header and as the tab icon |
 
 ## Conventions
 
-- Longueurs en mètres. Plan : x à droite, y vers le bas. 3D : X = x, Y = hauteur, Z = y.
-- Azimut en radians depuis le nord vers l'est. `north` est l'angle horaire du nord sur le plan, en degrés ; `planDir(az, north)` donne la direction dans le plan.
-- `near.ts` et `osm.ts` travaillent en mètres vers l'est et le sud, autour du point GPS. `p.anchor` est le point du plan placé à ces coordonnées.
-- Le plancher d'une maison tracée est à 0, le sol extérieur à `-elevation`. Un modèle importé est recentré, posé à 0.
-- Un `Field` est une grille avec un `mask` ; hors du masque, la valeur n'a pas de sens.
-- Tout nouveau champ de `Project` doit être ajouté à `emptyProject` et à `parseProject`, qui ne fait jamais confiance au fichier lu.
+- Lengths in metres. Plan: x to the right, y down. 3D: X = x, Y = height, Z = y.
+- Azimuth in radians from north towards east. `north` is the clockwise angle of north on the plan, in degrees; `planDir(az, north)` gives the direction on the plan.
+- `near.ts`, `osm.ts` and `terrain.ts` work in metres east and south of the GPS point. `p.anchor` is the plan point placed at those coordinates.
+- The floor of a drawn house is at 0, the outdoor ground at `-elevation`. An imported model is recentred and set down at 0.
+- A `Field` is a grid with a `mask`; outside the mask, the value is meaningless.
+- Any new `Project` field must be added to `emptyProject` and to `parseProject`, which never trusts the file it reads.
 
-## Enchaînement des calculs
+## Order of computations
 
-- `geometry(final)` reconstruit la maison. Avec `final`, il replace aussi les alentours et lance `heavy()`.
-- `heavy()` calcule en pleine qualité, 60 ms après le dernier changement.
-- `live()` fait la même chose avec un pas plus grossier, pendant la lecture ou un glissement.
-- `time()` ne refait que ce qui dépend de l'heure, puis redessine.
+- `geometry(final)` rebuilds the house. With `final`, it also places the surroundings again and starts `heavy()`.
+- `heavy()` computes at full quality, 60 ms after the last change.
+- `live()` does the same with a coarser step, during playback or dragging.
+- `time()` only redoes what depends on the time of day, then redraws.
 
-Tout affichage qui dépend de la date doit passer par `live()` et par `heavy()`. L'oubli de `live()` figeait les modes Heures et Moments pendant la lecture.
+Anything displayed that depends on the date must go through both `live()` and `heavy()`. Forgetting `live()` used to freeze the Hours and Times modes during playback.
 
-## Décisions
+## Decisions
 
-**Calcul**
-- **Deux moteurs.** Une maison tracée se calcule en 2D avec des hauteurs, rapide et exact. Un modèle quelconque demande un lancer de rayons (BVH).
-- **Vitrages.** Les matériaux transparents d'un modèle sont ignorés par le lancer de rayons.
-- **Niveaux d'un modèle.** Ils sont repérés par les hauteurs de sol les plus fréquentes, pour ne pas confondre un escalier avec un étage.
-- **Surfaces d'un modèle.** Seules les zones sous un toit sont comptées, sans l'épaisseur des murs ni les débords.
-- **Lecture des dates.** L'heure garde sa place relative entre le lever, le zénith et le coucher ; une heure fixe tomberait la nuit en hiver.
-- **Altitude.** Son effet sur l'intensité du soleil a été étudié, puis écarté à la demande de l'utilisateur. Ne pas l'ajouter sans nouvelle demande.
+**Computation**
+- **Two engines.** A drawn house is computed in 2D with heights, which is fast and exact. An arbitrary model needs ray casting (BVH).
+- **Glazing.** Transparent materials in a model are ignored by ray casting.
+- **Levels of a model.** They are found from the most common floor heights, so that stairs are not mistaken for a storey.
+- **Areas of a model.** Only areas under a roof are counted, without wall thickness or eaves.
+- **Playing dates.** `hold` says what stays fixed when the date changes: `clock` keeps the time, `sun` keeps the relative place between sunrise, solar noon and sunset. Clicking above the slider picks the first, below it the second. `sun` is the default, because a fixed time can fall at night in winter.
+- **Altitude.** Its effect on the strength of the sun was considered, then dropped at the user's request. Do not add it unless asked again.
 
-**Alentours**
-- **Relief.** OpenStreetMap ne contient pas d'altitudes. Elles viennent des tuiles Terrarium, libres et sans clé. L'effet dépend du lieu : le 21 décembre, l'horizon retire environ 5 h de soleil à Chamonix ; à Lyon, il en retire 14 min le 20 avril.
-- **Horizon.** Il part de 300 m, car ces altitudes sont trop grossières de près, et tient compte de la courbure de la Terre.
-- **Ombres des voisins.** Tester chaque point contre des centaines de façades serait trop lent. Les hauteurs sont mises sur une grille d'un mètre ; pour chaque position du soleil, on calcule la hauteur sous laquelle un point est à l'ombre. Les bords d'ombre sont donc justes à environ un mètre.
-- **Maison sur la carte.** Un bâtiment qui couvre plus d'un quart de la maison étudiée est considéré comme elle, et ignoré.
-- **Dedans comme dehors.** Les voisins, le relief et les arbres comptent aussi dans les pièces, y compris pour la lumière du ciel.
-- **Forêt.** Le pinceau enregistre des disques (`forest`), plus légers qu'une grille. Le feuillage est opaque et le sol dessous reste étudié.
-- **Terrain de 30 m.** C'est un compromis entre longueur des ombres d'hiver et temps de calcul.
-- **Réseau.** La carte et les alentours sont désactivés au départ, car ils révèlent le lieu. Les alentours sont gardés dans le navigateur et redemandés au-delà de 40 m de déplacement.
+**Surroundings**
+- **Terrain.** OpenStreetMap has no elevations. They come from Terrarium tiles, which are free and need no key. The effect depends on the place: on 21 December the horizon takes away about 5 h of sun in Chamonix; in Lyon it takes away 14 min on 20 April.
+- **Horizon.** It starts at 300 m, because these elevations are too coarse up close, and allows for the curvature of the Earth.
+- **Contour lines.** They are computed from the same elevations rather than fetched as ready-made map tiles, which avoids another service. The interval adapts to the zoom and slope, from 1 to 1,000 m, with every fifth line thicker. Elevations are smoothed, because a single point covers several metres. The lines need the map to be on and do not affect the sun.
+- **Neighbours' shadows.** Testing each point against hundreds of walls would be too slow. Heights are put on a one-metre grid; for each sun position, we compute the height below which a point is in shade. Shadow edges are therefore right to about a metre.
+- **House on the map.** A building that covers more than a quarter of the house being studied is taken to be that house, and ignored.
+- **Indoors as well as outdoors.** Neighbours, terrain and trees also count in the rooms, including for light from the sky.
+- **Forest.** The brush stores discs (`forest`), lighter than a grid. Foliage is opaque and the ground beneath is still studied.
+- **30 m of land.** A compromise between the length of winter shadows and computing time.
+- **Network.** Map, contour lines and surroundings are off at first, because they reveal the place. Surroundings are kept in the browser and requested again after a move of more than 40 m.
 
-**Affichage**
-- **Palette.** Du bleu au rouge, à la demande de l'utilisateur, qui trouvait un dégradé d'une seule teinte peu lisible.
-- **Échelles.** Elles montent à 14 h et 100 000 lux avec le sol extérieur, contre 8 h et 10 000 lux sans.
-- **Sol 3D.** Le terrain et la carte sont peints en premier, sans écrire de profondeur (`renderOrder` −2 et −1). Séparés de quelques millimètres, ils se mélangeaient à l'écran.
-- **Voisins en 3D.** Ils sont translucides, sinon ils cachent la maison en ville.
+**Display**
+- **Palette.** Blue to red, at the request of the user, who found a single-hue gradient hard to read.
+- **Scales.** They go up to 14 h and 100,000 lux with the outdoor ground, against 8 h and 10,000 lux without.
+- **3D ground.** The land and the map are painted first, without writing depth (`renderOrder` −2 and −1). Set a few millimetres apart, they flickered into each other.
+- **Neighbours in 3D.** They are translucent, otherwise they hide the house in towns.
 
-## Pièges
+## Pitfalls
 
-- Respecter les règles d'usage d'[OpenStreetMap](https://operations.osmfoundation.org/policies/tiles/) : mention visible, pas de téléchargement en masse. Une requête sans navigateur reçoit une image de refus.
-- Overpass est un service partagé, parfois lent ou saturé. Une réponse partielle est affichée, mais pas gardée.
-- Dans un onglet masqué, le navigateur suspend l'affichage : attendre une image avant de tester un cadrage.
-- Vérifier les ombres en 3D avec un soleil bas : la zone couverte par la carte d'ombres est réglée dans `View3D.update`.
+- Follow [OpenStreetMap](https://operations.osmfoundation.org/policies/tiles/)'s usage rules: visible credit, no bulk downloads. A request without a browser gets a refusal image.
+- Overpass is a shared service, sometimes slow or overloaded. A partial answer is shown but not kept.
+- In a hidden tab, the browser suspends drawing: wait for a frame before testing the framing.
+- Check 3D shadows with a low sun: the area covered by the shadow map is set in `View3D.update`.
