@@ -1,4 +1,5 @@
 import { type Opening, type Project, type Wall, wallLength, wallThickness } from './model';
+import { L } from './i18n';
 import type { Around } from './near';
 import { type DaySun, type Sun, outdoorLux } from './sun';
 
@@ -73,7 +74,7 @@ export function buildScene(p: Project, around: Around | null = null): Scene | nu
     for (let k = 0; k < r.samples.length; k += 2) { const d = Math.hypot(r.samples[k] - r.cx, r.samples[k + 1] - r.cy); if (d < best) { best = d; bx = r.samples[k]; by = r.samples[k + 1]; } }
     r.cx = bx; r.cy = by;
   }
-  for (const r of rooms) r.name = p.names.find((n) => labelAt(grid, n.x, n.y) === r.id)?.name ?? `Pièce ${r.id}`;
+  for (const r of rooms) r.name = p.names.find((n) => labelAt(grid, n.x, n.y) === r.id)?.name ?? `${L('Pièce', 'Room')} ${r.id}`;
 
   const walls: W[] = p.walls.filter((w) => wallLength(w) > 0.05).map((w) => {
     const len = wallLength(w);
@@ -201,7 +202,7 @@ function field(s: Scene, sub: number, fn: (x: number, y: number) => number): Fie
 
 export const instantField = (s: Scene, sun: Sun, h = 0, sub = 2): Field => field(s, sub, sun.alt > 0 ? (x, y) => sunAtPoint(s, x, y, h, sun) : () => 0);
 
-export const PERIODS = ['Matin', 'Milieu de journée', 'Fin de journée'];
+export const PERIODS = () => [L('Matin', 'Morning'), L('Milieu de journée', 'Midday'), L('Fin de journée', 'Evening')];
 /** Matin, milieu ou fin de journée, selon l'écart au zénith : le milieu couvre deux heures de part et d'autre. */
 export const periodOf = (min: number, noon: number) => { const d = ((((min - noon + 720) % 1440) + 1440) % 1440) - 720; return d < -120 ? 0 : d <= 120 ? 1 : 2; };
 
@@ -209,7 +210,7 @@ export const periodOf = (min: number, noon: number) => { const d = ((((min - noo
 export interface DayMaps { hours: Field; moments: Field }
 /** Parcourt la journée une seule fois. lit(c) dit si la case c est au soleil pour la direction préparée par begin. */
 export function dayMaps(base: Field, day: DaySun, step: number, begin: (sun: Sun) => (c: number) => boolean): DayMaps {
-  const n = base.data.length, parts = PERIODS.map(() => new Float32Array(n)), hours = new Float32Array(n), moments = new Float32Array(n);
+  const n = base.data.length, parts = PERIODS().map(() => new Float32Array(n)), hours = new Float32Array(n), moments = new Float32Array(n);
   for (const { min, sun } of sunSteps(day, step)) { const lit = begin(sun), part = parts[periodOf(min, day.noon)]; for (let c = 0; c < n; c++) if (base.mask[c] && lit(c)) part[c] += step / 60; }
   for (let c = 0; c < n; c++) {
     hours[c] = parts[0][c] + parts[1][c] + parts[2][c];

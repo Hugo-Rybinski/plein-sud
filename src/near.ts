@@ -90,11 +90,11 @@ export function readRelief(near: Height, far: Height): Pick<Site, 'horizon' | 'a
 }
 
 /** Télécharge les alentours. Un des deux services peut manquer : on garde alors l'autre. */
-export async function fetchSite(g: Geo): Promise<{ site: Site; missing: string[] }> {
+export async function fetchSite(g: Geo): Promise<{ site: Site; missing: ('buildings' | 'relief')[] }> {
   const [b, r] = await Promise.allSettled([fetchBuildings(g), Promise.all([terrain(g, 12, 4300), terrain(g, 9, 25500)]).then(([n, f]) => readRelief(n, f))]);
   if (b.status === 'rejected' && r.status === 'rejected') throw new Error('Les alentours');
   const site: Site = { lat: g.lat, lon: g.lon, buildings: [], typical: 6, horizon: [], altitude: null, slope: [0, 0], ...(b.status === 'fulfilled' ? b.value : {}), ...(r.status === 'fulfilled' ? r.value : {}) };
-  return { site, missing: [...(b.status === 'rejected' ? ['les bâtiments voisins'] : []), ...(r.status === 'rejected' ? ['le relief'] : [])] };
+  return { site, missing: [...(b.status === 'rejected' ? ['buildings' as const] : []), ...(r.status === 'rejected' ? ['relief' as const] : [])] };
 }
 /** Déplacement en mètres (est, sud) de a vers b. */
 export function offset(a: Geo, b: Geo): [number, number] { const u = toUnit(a), v = toUnit(b), m = metersPerUnit(a.lat); return [(v.x - u.x) * m, (v.y - u.y) * m]; }

@@ -5,16 +5,19 @@ import { Editor, type Selection, type Tool, fmt, isField } from './editor';
 import { type Mode, PERIOD_RGB, SUN_RGB, cssRamp, paintField, paintOutdoor, scale, setOutdoorScale } from './colors';
 import { Around, EMPTY_SITE, type Site, fetchSite, offset } from './near';
 import { type Geo, mapPatch, moved, onTile, onTileFailure, resetTiles } from './osm';
+import { L, Notice, dayMonth, heading, lang, type Lang, monthName, setLang, translatePage } from './i18n';
 import type { View3D, UpAxis } from './view3d';
 import type { Level } from './modelsim';
 
 const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector(s) as unknown as T;
 const inp = (id: string) => $<HTMLInputElement>('#' + id);
 const KEY = 'plein-sud';
-const hm = (m: number) => `${Math.floor(m / 60) % 24} h ${String(Math.round(m) % 60).padStart(2, '0')}`;
+const hm = (m: number) => lang === 'en' ? `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(Math.round(m) % 60).padStart(2, '0')}` : `${Math.floor(m / 60) % 24} h ${String(Math.round(m) % 60).padStart(2, '0')}`;
 const dur = (h: number) => { const m = Math.round(h * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + String(m % 60).padStart(2, '0') : ''}`; };
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+/** Intervalle d'heures. */
+const from = (a: number, b: number) => `${hm(a)} ${L('à', 'to')} ${hm(b)}`;
+const MONTHS = Array.from({ length: 12 }, (_, m) => m);
 
 let p: Project = load();
 let scene: Scene | null = null, day: DaySun, path: Sun[] = [], now: Sun;
@@ -39,7 +42,7 @@ function persist() {
   saveT = window.setTimeout(() => {
     try { localStorage.setItem(KEY, JSON.stringify(p)); } catch {
       try { localStorage.setItem(KEY, JSON.stringify({ ...p, plan: null })); } catch { /* stockage indisponible */ }
-      if (!warned) { warned = true; toast("L'image du plan est trop lourde pour être gardée par le navigateur. Utilisez Enregistrer pour ne rien perdre."); }
+      if (!warned) { warned = true; toast(L('L\'image du plan est trop lourde pour être gardée par le navigateur. Utilisez Enregistrer pour ne rien perdre.', 'The plan image is too large for the browser to keep. Use Save so you don\'t lose anything.')); }
     }
   }, 400);
 }
@@ -47,7 +50,7 @@ let toastT = 0;
 function toast(t: string) { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toastT); toastT = window.setTimeout(() => (e.hidden = true), 6000); }
 function ask(o: { title: string; text: string; ok: string; no?: string; label?: string; value?: string }): Promise<string | null> {
   const d = $<HTMLDialogElement>('#dlg');
-  $('#dlg-t').textContent = o.title; $('#dlg-p').textContent = o.text; $('#dlg-ok').textContent = o.ok; $('#dlg-no').textContent = o.no ?? 'Annuler';
+  $('#dlg-t').textContent = o.title; $('#dlg-p').textContent = o.text; $('#dlg-ok').textContent = o.ok; $('#dlg-no').textContent = o.no ?? L('Annuler', 'Cancel');
   $('#dlg-l').hidden = !o.label; $('#dlg-l span').textContent = o.label ?? ''; inp('dlg-i').value = o.value ?? '';
   d.returnValue = 'cancel'; d.showModal(); if (o.label) inp('dlg-i').select(); else $('#dlg-ok').focus();
   return new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok' ? inp('dlg-i').value : null), { once: true }));
@@ -64,10 +67,10 @@ const editor = new Editor($<HTMLCanvasElement>('#plan'), {
   selected: (s) => props(s), toolChanged: hint,
   scaled: async (len, a) => {
     if (!p.plan) return;
-    const v = await ask({ title: "Régler l'échelle", text: 'Quelle est la distance réelle entre ces deux points ?', label: 'Distance en mètres', ok: 'Valider' });
+    const v = await ask({ title: L('Régler l\'échelle', 'Set the scale'), text: L('Quelle est la distance réelle entre ces deux points ?', 'What is the real distance between these two points?'), label: L('Distance en mètres', 'Distance in metres'), ok: L('Valider', 'Confirm') });
     const real = Number(v?.replace(',', '.'));
     if (v === null) return;
-    if (!(real > 0.05 && real < 1000)) { toast('Indiquez une distance en mètres, par exemple 4,20.'); return; }
+    if (!(real > 0.05 && real < 1000)) { toast(L('Indiquez une distance en mètres, par exemple 4,20.', 'Enter a distance in metres, for example 4.20.')); return; }
     snapshot();
     const k = real / len;
     p.plan.scale *= k; p.plan.x = a.x + (p.plan.x - a.x) * k; p.plan.y = a.y + (p.plan.y - a.y) * k;
@@ -84,13 +87,13 @@ const editor = new Editor($<HTMLCanvasElement>('#plan'), {
     if (outdoor && outer && labelAt(scene.grid, x, y) === 0) {
       const f = outer.field, i = Math.floor((x - f.x0) / f.res), j = Math.floor((y - f.y0) / f.res), c = j * f.nx + i;
       if (i < 0 || j < 0 || i >= f.nx || j >= f.ny || !f.mask[c]) return null;
-      return mode === 'lux' ? `${lux(f.data[c])} lux dehors` : mode === 'instant' ? (f.data[c] ? 'Dehors, au soleil' : "Dehors, à l'ombre") : outdoorSpans(scene, day, x, y).map((s) => `${hm(s.from)} à ${hm(s.to)}`).join(', ') || 'Jamais au soleil';
+      return mode === 'lux' ? `${lux(f.data[c])} lux ${L('dehors', 'outdoors')}` : mode === 'instant' ? (f.data[c] ? L('Dehors, au soleil', 'Outdoors, in the sun') : L('Dehors, à l\'ombre', 'Outdoors, in the shade')) : outdoorSpans(scene, day, x, y).map((s) => from(s.from, s.to)).join(', ') || L('Jamais au soleil', 'Never in the sun');
     }
     if (!overlay) return null;
     const f = overlay.field, i = Math.floor((x - f.x0) / f.res), j = Math.floor((y - f.y0) / f.res), c = j * f.nx + i;
     if (i < 0 || j < 0 || i >= f.nx || j >= f.ny || !f.mask[c]) return null;
     const v = f.data[c];
-    return mode === 'instant' ? (v > 0 ? 'Au soleil' : "À l'ombre") : mode === 'lux' ? `${lux(v)} lux` : pointSpans(scene, day, x, y).map((s) => `${hm(s.from)} à ${hm(s.to)}`).join(', ') || 'Jamais au soleil';
+    return mode === 'instant' ? (v > 0 ? L('Au soleil', 'In the sun') : L('À l\'ombre', 'In the shade')) : mode === 'lux' ? `${lux(v)} lux` : pointSpans(scene, day, x, y).map((s) => from(s.from, s.to)).join(', ') || L('Jamais au soleil', 'Never in the sun');
   },
 });
 const lux = (v: number) => fmt(v < 100 ? Math.round(v) : v < 1000 ? Math.round(v / 10) * 10 : Math.round(v / 100) * 100);
@@ -189,36 +192,38 @@ function time() {
   }
   $('#clock').textContent = hm(p.minutes); inp('minutes').value = String(p.minutes); inp('minutes').setAttribute('aria-valuetext', hm(p.minutes));
   const deg = (now.az * 180) / Math.PI;
-  $('#sunpos').textContent = around?.hidden(now) ? 'Soleil caché par le relief' : now.alt > 0 ? `Soleil ${['au nord', 'au nord-est', "à l'est", 'au sud-est', 'au sud', 'au sud-ouest', "à l'ouest", 'au nord-ouest'][Math.round(deg / 45) % 8]}, ${fmt((now.alt * 180) / Math.PI)}°` : 'Soleil couché';
+  $('#sunpos').textContent = around?.hidden(now) ? L('Soleil caché par le relief', 'Sun hidden by terrain') : now.alt > 0 ? `${L('Soleil', 'Sun')} ${heading(deg)}, ${fmt((now.alt * 180) / Math.PI)}°` : L('Soleil couché', 'Sun is down');
   document.querySelectorAll<HTMLElement>('#daytrack .pin').forEach((e) => (e.style.left = `${(p.minutes / 1439) * 100}%`));
   document.querySelectorAll<HTMLElement>('[data-min]').forEach((e) => e.setAttribute('aria-pressed', String(Number(e.dataset.min) === p.minutes)));
   document.querySelectorAll<HTMLElement>('.bar em').forEach((e) => (e.style.left = `${pct(p.minutes)}%`));
-  document.querySelectorAll<HTMLElement>('[data-lux]').forEach((e) => { const v = roomLux[Number(e.dataset.lux)]; e.textContent = mode === 'lux' && v !== undefined ? `${lux(v)} lux en moyenne à ${hm(p.minutes)}` : e.dataset.txt!; });
+  document.querySelectorAll<HTMLElement>('[data-lux]').forEach((e) => { const v = roomLux[Number(e.dataset.lux)]; e.textContent = mode === 'lux' && v !== undefined ? `${lux(v)} lux ${L('en moyenne à', 'on average at')} ${hm(p.minutes)}` : e.dataset.txt!; });
   editor.draw();
   if (view && tab === '3d') view.update(p, now, path, overlay, mode !== 'instant', grid ? (model ? model.floor : 0) : null, outer, !!around?.hidden(now));
 }
 const range = () => (day.always === 'night' ? [0, 1440] : day.rise !== null && day.set !== null && day.set > day.rise ? [Math.floor(day.rise / 60) * 60, Math.ceil(day.set / 60) * 60] : [0, 1440]);
+/** Heure ronde, pour les graduations. */
+const hour = (m: number) => (lang === 'en' || m % 60 ? hm(m) : `${m / 60} h`);
 const pct = (m: number) => { const [a, b] = range(); return Math.max(-1, Math.min(101, ((m - a) / (b - a)) * 100)); };
 
 // ---- Résultats ----
 function results() {
   const el = $('#results');
   if (model) { modelResults(el); return; }
-  if (!scene?.rooms.length) { el.innerHTML = '<h2>Pièces</h2><p class="note">Les pièces apparaissent dès que les murs forment un contour fermé.</p>'; return; }
+  if (!scene?.rooms.length) { el.innerHTML = L('<h2>Pièces</h2><p class="note">Les pièces apparaissent dès que les murs forment un contour fermé.</p>', '<h2>Rooms</h2><p class="note">Rooms appear once the walls form a closed outline.</p>'); return; }
   if (!spans.length) return;
   const rooms = scene.rooms.map((r, i) => ({ r, i, h: spanHours(spans[i]) })).sort((a, b) => b.h - a.h);
   const cur = rooms.find((v) => v.r.name === roomSel) ?? rooms[0];
   const [a, b] = range(), top = rooms[0];
-  const d = new Date(p.date + 'T12:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
-  const lead = day.always === 'night' ? `Le soleil ne se lève pas le ${d} à cet endroit.` : top.h ? `Le ${d}, la pièce la plus ensoleillée est « ${esc(top.r.name)} », avec ${dur(top.h)} de soleil direct.` : `Le ${d}, le soleil n'entre directement dans aucune pièce.`;
-  const spanTxt = (s: Span[]) => (s.length ? s.map((v) => `${hm(v.from)} à ${hm(v.to)}`).join(', ') : 'Pas de soleil direct');
-  el.innerHTML = `<h2>Soleil direct par pièce</h2><p class="lead">${lead}</p>
-    <div class="axis"><span>${a / 60} h</span><span>${((a + b) / 2) % 60 ? hm((a + b) / 2) : `${(a + b) / 120} h`}</span><span>${b / 60} h</span></div>
-    ${rooms.map(({ r, i, h }) => `<div class="room${r === cur.r ? ' on' : ''}" data-room="${i}"><div class="top"><input value="${esc(r.name)}" maxlength="60" aria-label="Nom de la pièce" /><b>${h ? dur(h) : '0 h'}</b></div>
-      <div class="bar">${spans[i].map((s) => `<span style="left:${pct(s.from)}%;width:${pct(s.to) - pct(s.from)}%" title="${hm(s.from)} à ${hm(s.to)}"></span>`).join('')}<em style="left:${pct(p.minutes)}%"></em></div>
+  const d = dayMonth(p.date);
+  const lead = day.always === 'night' ? L(`Le soleil ne se lève pas le ${d} à cet endroit.`, `The sun does not rise here on ${d}.`) : top.h ? L(`Le ${d}, la pièce la plus ensoleillée est « ${esc(top.r.name)} », avec ${dur(top.h)} de soleil direct.`, `On ${d}, the sunniest room is “${esc(top.r.name)}”, with ${dur(top.h)} of direct sun.`) : L(`Le ${d}, le soleil n'entre directement dans aucune pièce.`, `On ${d}, no room gets direct sun.`);
+  const spanTxt = (s: Span[]) => (s.length ? s.map((v) => from(v.from, v.to)).join(', ') : L('Pas de soleil direct', 'No direct sun'));
+  el.innerHTML = `<h2>${L('Soleil direct par pièce', 'Direct sun by room')}</h2><p class="lead">${lead}</p>
+    <div class="axis"><span>${hour(a)}</span><span>${hour((a + b) / 2)}</span><span>${hour(b)}</span></div>
+    ${rooms.map(({ r, i, h }) => `<div class="room${r === cur.r ? ' on' : ''}" data-room="${i}"><div class="top"><input value="${esc(r.name)}" maxlength="60" aria-label="${L('Nom de la pièce', 'Room name')}" /><b>${h ? dur(h) : '0 h'}</b></div>
+      <div class="bar">${spans[i].map((s) => `<span style="left:${pct(s.from)}%;width:${pct(s.to) - pct(s.from)}%" title="${from(s.from, s.to)}"></span>`).join('')}<em style="left:${pct(p.minutes)}%"></em></div>
       <small data-lux="${i}" data-txt="${spanTxt(spans[i])}">${spanTxt(spans[i])}</small></div>`).join('')}
     ${year ? yearChart(cur.r, year.map((m) => m[cur.i])) : ''}
-    <p class="note" style="margin-top:14px">Durées calculées par temps dégagé, sans compter les nuages. Une fenêtre compte dès que le soleil en traverse 10 %.</p>`;
+    <p class="note" style="margin-top:14px">${L('Durées calculées par temps dégagé, sans compter les nuages. Une fenêtre compte dès que le soleil en traverse 10 %.', 'Durations assume a clear sky, ignoring clouds. A window counts as soon as the sun passes through 10% of it.')}</p>`;
   el.querySelectorAll<HTMLElement>('.room').forEach((e) => {
     const r = scene!.rooms[Number(e.dataset.room)], i = e.querySelector('input')!;
     e.addEventListener('click', (ev) => { if (roomSel === r.name || ev.target === i) return; roomSel = r.name; results(); time(); });
@@ -230,7 +235,7 @@ function results() {
 }
 function yearChart(r: Room, v: number[]) {
   const max = Math.max(1, ...v), cur = Number(p.date.slice(5, 7)) - 1;
-  return `<h2 class="sub">${esc(r.name)} au fil de l'année</h2><p class="note" style="margin:0">Heures de soleil direct par jour, le 21 de chaque mois</p><div class="year">${v.map((h, m) => `<button data-month="${String(m + 1).padStart(2, '0')}" class="${m === cur ? 'cur' : ''}" title="21 ${MONTHS[m]} : ${dur(h)}" aria-label="21 ${MONTHS[m]}, ${dur(h)}. Afficher cette date">${fmt(h, h % 1 && h < 10 ? 1 : 0)}<i style="height:${(h / max) * 78}px"></i>${MONTHS[m][0].toUpperCase()}</button>`).join('')}</div>`;
+  return `<h2 class="sub">${L(`${esc(r.name)} au fil de l'année`, `${esc(r.name)} through the year`)}</h2><p class="note" style="margin:0">${L('Heures de soleil direct par jour, le 21 de chaque mois', 'Hours of direct sun per day, on the 21st of each month')}</p><div class="year">${v.map((h, m) => `<button data-month="${String(m + 1).padStart(2, '0')}" class="${m === cur ? 'cur' : ''}" title="21 ${monthName(m)}${L(' :', ':')} ${dur(h)}" aria-label="21 ${monthName(m)}, ${dur(h)}. ${L('Afficher cette date', 'Show this date')}">${fmt(h, h % 1 && h < 10 ? 1 : 0)}<i style="height:${(h / max) * 78}px"></i>${monthName(m)[0].toUpperCase()}</button>`).join('')}</div>`;
 }
 function rename(r: Room, name: string) {
   if (!name) { results(); return; }
@@ -246,25 +251,25 @@ function levelField(y: number): Field {
   return levelDay(y, drafting ? 60 : 20)[mode];
 }
 function levelStats(f: Field): string {
-  let n = 0, sum = 0, lit = 0, max = 0; const parts = PERIODS.map(() => 0);
+  let n = 0, sum = 0, lit = 0, max = 0; const parts = PERIODS().map(() => 0);
   for (let c = 0; c < f.data.length; c++) if (f.mask[c]) { const v = f.data[c]; n++; sum += v; if (v > 0) lit++; max = Math.max(max, v); if (mode === 'moments' && v) parts[v - 1]++; }
-  if (!n) return '<p>Aucune zone couverte à cette hauteur. Vérifiez que le modèle a un toit, et ajustez « Sol analysé à ».</p>';
-  const pc = (k: number) => (k && k / n < 0.01 ? 'moins de 1 %' : `${fmt((k / n) * 100)} %`), w = (k: number) => `${(k / n) * 100}%`;
-  const bar = (inner: string) => `<div class="bar cover">${inner}</div>`, area = `<small>${fmt(n * f.res * f.res)} m² de sol</small>`;
-  if (mode === 'moments') return `${bar(parts.map((k, i) => `<span style="width:${w(k)};background:rgb(${PERIOD_RGB[i]})"></span>`).join(''))}<ul>${PERIODS.map((t, i) => `<li><i style="background:rgb(${PERIOD_RGB[i]})"></i>${t}<b>${pc(parts[i])}</b></li>`).join('')}<li><i class="none"></i>Jamais au soleil<b>${pc(n - lit)}</b></li></ul>${area}`;
-  if (mode === 'lux') return `<p><strong>${lux(sum / n)} lux</strong> en moyenne à ${hm(p.minutes)}</p>${area}`;
+  if (!n) return L('<p>Aucune zone couverte à cette hauteur. Vérifiez que le modèle a un toit, et ajustez « Sol analysé à ».</p>', '<p>No covered area at this height. Check that the model has a roof, and adjust “Floor studied at”.</p>');
+  const pc = (k: number) => (k && k / n < 0.01 ? L('moins de 1 %', 'under 1%') : `${fmt((k / n) * 100)}${L(' %', '%')}`), w = (k: number) => `${(k / n) * 100}%`;
+  const bar = (inner: string) => `<div class="bar cover">${inner}</div>`, area = `<small>${fmt(n * f.res * f.res)} m² ${L('de sol', 'of floor')}</small>`;
+  if (mode === 'moments') return `${bar(parts.map((k, i) => `<span style="width:${w(k)};background:rgb(${PERIOD_RGB[i]})"></span>`).join(''))}<ul>${PERIODS().map((t, i) => `<li><i style="background:rgb(${PERIOD_RGB[i]})"></i>${t}<b>${pc(parts[i])}</b></li>`).join('')}<li><i class="none"></i>${L('Jamais au soleil', 'Never in the sun')}<b>${pc(n - lit)}</b></li></ul>${area}`;
+  if (mode === 'lux') return `<p><strong>${lux(sum / n)} lux</strong> ${L('en moyenne à', 'on average at')} ${hm(p.minutes)}</p>${area}`;
   const cover = bar(`<span style="width:${w(lit)}"></span>`);
-  if (mode === 'instant') return `<p><strong>${pc(lit)}</strong> du sol au soleil à ${hm(p.minutes)}</p>${cover}${area}`;
-  return `<p><strong>${pc(lit)}</strong> du sol touché dans la journée</p>${cover}<p>${dur(sum / n)} en moyenne, ${dur(day.rise !== null && day.set !== null && day.set > day.rise ? Math.min(max, (day.set - day.rise) / 60) : max)} au plus</p>${area}`;
+  if (mode === 'instant') return `<p><strong>${pc(lit)}</strong> ${L('du sol au soleil à', 'of the floor in the sun at')} ${hm(p.minutes)}</p>${cover}${area}`;
+  return `<p><strong>${pc(lit)}</strong> ${L('du sol touché dans la journée', 'of the floor gets sun during the day')}</p>${cover}<p>${dur(sum / n)} ${L('en moyenne', 'on average')}, ${dur(day.rise !== null && day.set !== null && day.set > day.rise ? Math.min(max, (day.set - day.rise) / 60) : max)} ${L('au plus', 'at most')}</p>${area}`;
 }
 function modelResults(el: HTMLElement) {
   if (!model || !view?.model) return;
   const m = model, focus = (document.activeElement as HTMLElement | null)?.dataset.card;
   const cards = m.levels.map((l, i) => {
     const on = m.level === i;
-    return `<div class="level${on ? ' on' : ''}"><button data-card="${i}" aria-pressed="${on}"><span>Niveau ${i + 1}</span><em>${on ? 'Affiché' : 'Afficher'}</em></button>${levelStats(levelField(on ? m.floor : levelFloor(l)))}</div>`;
+    return `<div class="level${on ? ' on' : ''}"><button data-card="${i}" aria-pressed="${on}"><span>${L('Niveau', 'Level')} ${i + 1}</span><em>${on ? L('Affiché', 'Shown') : L('Afficher', 'Show')}</em></button>${levelStats(levelField(on ? m.floor : levelFloor(l)))}</div>`;
   }).join('');
-  el.innerHTML = `<h2>${m.levels.length > 1 ? 'Comparer les niveaux' : 'Modèle importé'}</h2>${cards || levelStats(levelField(m.floor))}<p class="note">Seules les zones sous un toit sont comptées. Les matériaux transparents sont traités comme du vitrage.</p>`;
+  el.innerHTML = `<h2>${m.levels.length > 1 ? L('Comparer les niveaux', 'Compare levels') : L('Modèle importé', 'Imported model')}</h2>${cards || levelStats(levelField(m.floor))}<p class="note">${L('Seules les zones sous un toit sont comptées. Les matériaux transparents sont traités comme du vitrage.', 'Only areas under a roof are counted. Transparent materials are treated as glazing.')}</p>`;
   if (focus) el.querySelector<HTMLElement>(`[data-card="${focus}"]`)?.focus();
 }
 const levelFloor = (l: Level) => l.floor + 0.02;
@@ -277,17 +282,17 @@ function props(s: Selection = editor.sel) {
   const bind = (id: string, set: (v: number) => void) => { const e = inp('pp-' + id); e.addEventListener('change', () => { const v = e.valueAsNumber; if (!Number.isFinite(v)) { props(); return; } snapshot(); set(Math.min(Number(e.max), Math.max(Number(e.min), v))); p.sample = false; geometry(true); props(); }); };
   if (s.type === 'wall') {
     const w = p.walls.find((v) => v.id === s.id); if (!w) return;
-    el.innerHTML = `<h2>${w.kind === 'wall' ? 'Mur' : w.kind === 'partition' ? 'Cloison' : 'Obstacle extérieur'}, ${fmt(wallLength(w), 2)} m</h2>
-      ${w.kind === 'obstacle' ? `<div class="grid2">${field('h', 'Hauteur (m)', w.height ?? 6, 0.1, 300, 0.5)}</div><p class="note">Immeuble voisin, haie, mur : tout ce qui fait de l'ombre. Hauteur mesurée depuis la rue.</p>` : '<p class="note">Tirez une extrémité pour déplacer le mur.</p>'}
-      <button class="small danger" id="pp-del">Supprimer</button>`;
+    el.innerHTML = `<h2>${w.kind === 'wall' ? L('Mur', 'Wall') : w.kind === 'partition' ? L('Cloison', 'Partition') : L('Obstacle extérieur', 'Outdoor obstacle')}, ${fmt(wallLength(w), 2)} m</h2>
+      ${w.kind === 'obstacle' ? `<div class="grid2">${field('h', L('Hauteur (m)', 'Height (m)'), w.height ?? 6, 0.1, 300, 0.5)}</div><p class="note">${L('Immeuble voisin, haie, mur : tout ce qui fait de l\'ombre. Hauteur mesurée depuis la rue.', 'Nearby building, hedge, wall: anything that casts a shadow. Height is measured from the street.')}</p>` : L('<p class="note">Tirez une extrémité pour déplacer le mur.</p>', '<p class="note">Drag either end to move the wall.</p>')}
+      <button class="small danger" id="pp-del">${L('Supprimer', 'Delete')}</button>`;
     if (w.kind === 'obstacle') bind('h', (v) => (w.height = v));
   } else {
     const o = p.openings.find((v) => v.id === s.id); if (!o) return;
     const w = p.walls.find((v) => v.id === o.wall)!, win = o.type === 'window';
-    el.innerHTML = `<h2>${win ? 'Fenêtre' : 'Porte'}</h2><div class="grid2">${field('w', 'Largeur (m)', o.width, 0.1, Math.max(0.1, wallLength(w)))}${field('ht', 'Hauteur (m)', o.height, 0.05, p.ceiling)}${field('s', 'Allège (m)', o.sill, 0, p.ceiling)}${win ? field('ov', 'Avancée au-dessus (m)', o.overhang, 0, 20) : ''}</div>
-      ${win ? `<label class="full">Lumière transmise<select id="pp-tr">${[[0.8, 'Simple vitrage, 80 %'], [0.7, 'Double vitrage, 70 %'], [0.55, 'Triple vitrage, 55 %'], [0.25, 'Voilage ou vitre opale, 25 %'], [0, 'Volets fermés']].map(([v, t]) => `<option value="${v}" ${Math.abs(o.trans - Number(v)) < 0.03 ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-      <div class="row" style="margin-bottom:10px"><button class="small" id="pp-bay">Passer en baie vitrée</button></div>` : `<label class="check"><input type="checkbox" id="pp-open" ${o.trans > 0 ? 'checked' : ''} />Ouverte ou vitrée</label>`}
-      <button class="small danger" id="pp-del">Supprimer</button>`;
+    el.innerHTML = `<h2>${win ? L('Fenêtre', 'Window') : L('Porte', 'Door')}</h2><div class="grid2">${field('w', L('Largeur (m)', 'Width (m)'), o.width, 0.1, Math.max(0.1, wallLength(w)))}${field('ht', L('Hauteur (m)', 'Height (m)'), o.height, 0.05, p.ceiling)}${field('s', L('Allège (m)', 'Sill height (m)'), o.sill, 0, p.ceiling)}${win ? field('ov', L('Avancée au-dessus (m)', 'Overhang above (m)'), o.overhang, 0, 20) : ''}</div>
+      ${win ? `<label class="full">${L('Lumière transmise', 'Light transmitted')}<select id="pp-tr">${[[0.8, L('Simple vitrage, 80 %', 'Single glazing, 80%')], [0.7, L('Double vitrage, 70 %', 'Double glazing, 70%')], [0.55, L('Triple vitrage, 55 %', 'Triple glazing, 55%')], [0.25, L('Voilage ou vitre opale, 25 %', 'Net curtain or frosted glass, 25%')], [0, L('Volets fermés', 'Shutters closed')]].map(([v, t]) => `<option value="${v}" ${Math.abs(o.trans - Number(v)) < 0.03 ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <div class="row" style="margin-bottom:10px"><button class="small" id="pp-bay">${L('Passer en baie vitrée', 'Make it a patio door')}</button></div>` : `<label class="check"><input type="checkbox" id="pp-open" ${o.trans > 0 ? 'checked' : ''} />${L('Ouverte ou vitrée', 'Open or glazed')}</label>`}
+      <button class="small danger" id="pp-del">${L('Supprimer', 'Delete')}</button>`;
     const fit = () => { const l = wallLength(w); o.width = Math.min(o.width, l); o.pos = Math.max(o.width / 2, Math.min(l - o.width / 2, o.pos)); };
     bind('w', (v) => { o.width = v; fit(); }); bind('ht', (v) => (o.height = v)); bind('s', (v) => (o.sill = v));
     const act = (f: (o: Opening) => void) => { snapshot(); f(o); p.sample = false; geometry(true); props(); };
@@ -302,14 +307,14 @@ function props(s: Selection = editor.sel) {
 function hint(t: Tool = editor.tool) {
   document.querySelectorAll<HTMLElement>('[data-tool]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === t)));
   $('#forest').hidden = t !== 'forest' || tab !== 'plan';
-  const chain = 'Cliquez pour poser les angles. Échap ou double-clic pour terminer.';
+  const chain = L('Cliquez pour poser les angles. Échap ou double-clic pour terminer.', 'Click to place corners. Press Esc or double-click to finish.');
   const T: Record<Tool, string> = {
-    select: !scene?.rooms.length ? (p.walls.length ? "Les murs ne forment pas encore un contour fermé : continuez avec l'outil Mur." : "Tracez les murs extérieurs avec l'outil Mur, ou importez un plan.") : p.sample ? 'Maison exemple. Importez votre plan ou modifiez celle-ci.' : '',
-    wall: chain, partition: chain, window: 'Cliquez sur un mur pour y poser une fenêtre.', door: 'Cliquez sur un mur pour y poser une porte.',
-    obstacle: "Cliquez deux points pour tracer ce qui fait de l'ombre dehors : immeuble, haie, mur.",
+    select: !scene?.rooms.length ? (p.walls.length ? L('Les murs ne forment pas encore un contour fermé : continuez avec l\'outil Mur.', 'The walls do not form a closed outline yet: carry on with the Wall tool.') : L('Tracez les murs extérieurs avec l\'outil Mur, ou importez un plan.', 'Draw the outer walls with the Wall tool, or import a plan.')) : p.sample ? L('Maison exemple. Importez votre plan ou modifiez celle-ci.', 'Example house. Import your own plan or edit this one.') : '',
+    wall: chain, partition: chain, window: L('Cliquez sur un mur pour y poser une fenêtre.', 'Click a wall to add a window.'), door: L('Cliquez sur un mur pour y poser une porte.', 'Click a wall to add a door.'),
+    obstacle: L('Cliquez deux points pour tracer ce qui fait de l\'ombre dehors : immeuble, haie, mur.', 'Click two points to draw something that casts a shadow outdoors: building, hedge, wall.'),
     forest: '',
-    map: 'Glissez la carte pour amener votre maison sous le plan. Molette pour zoomer, « Tourner la maison » pour aligner.',
-    scale: 'Cliquez deux points dont vous connaissez la distance réelle, par exemple les deux bouts d\'une cote.',
+    map: L('Glissez la carte pour amener votre maison sous le plan. Molette pour zoomer, « Tourner la maison » pour aligner.', 'Drag the map to bring your house under the plan. Scroll to zoom, “Turn the house” to align.'),
+    scale: L('Cliquez deux points dont vous connaissez la distance réelle, par exemple les deux bouts d\'une cote.', 'Click two points whose real distance you know, such as both ends of a dimension line.'),
   };
   $('#hint').textContent = tab === 'plan' ? T[t] : '';
 }
@@ -317,44 +322,47 @@ function syncForm() {
   inp('gps').value = `${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}`; inp('date').value = p.date;
   $<HTMLSelectElement>('#sky').value = p.sky; $<HTMLSelectElement>('#reflect').value = String([0.3, 0.5, 0.65].reduce((a, b) => (Math.abs(b - p.reflect) < Math.abs(a - p.reflect) ? b : a)));
   for (const k of ['ceiling', 'thickness', 'elevation'] as const) inp(k).value = String(p[k]);
-  $('#gps-note').textContent = `Heure locale : ${timezone(p.lat, p.lon).replace(/_/g, ' ')}${isDst(p.date, timezone(p.lat, p.lon)) ? ", heure d'été" : ''}`;
+  $('#gps-note').textContent = `${L('Heure locale :', 'Local time:')} ${timezone(p.lat, p.lon).replace(/_/g, ' ')}${isDst(p.date, timezone(p.lat, p.lon)) ? L(', heure d\'été', ', daylight saving') : ''}`;
   const n = ((p.north % 360) + 360) % 360; inp('north').value = String(Math.round(n)); $('#needle').setAttribute('transform', `rotate(${n})`); $('#dial').setAttribute('aria-valuenow', String(Math.round(n)));
   $('#plan-box').hidden = !p.plan; if (p.plan) inp('opacity').value = String(p.plan.opacity);
   $('#model-box').hidden = !model; $('#tools').hidden = tab !== 'plan'; $('#zoom').hidden = false;
   levelBar();
   $('#osm').hidden = !mapOn && !nearOn; $('#near').setAttribute('aria-pressed', String(nearOn)); nearNote(); $('#map').setAttribute('aria-pressed', String(mapOn)); $('[data-tool=map]').hidden = !mapOn;
-  const y = p.date.slice(0, 4), S = p.lat >= 0 ? ['Printemps', 'Été', 'Automne', 'Hiver'] : ['Automne', 'Hiver', 'Printemps', 'Été'], n365 = yearDays();
+  const seasons = L('Printemps Été Automne Hiver', 'Spring Summer Autumn Winter').split(' '), y = p.date.slice(0, 4), S = p.lat >= 0 ? seasons : [...seasons.slice(2), ...seasons.slice(0, 2)], n365 = yearDays();
   inp('doy').max = String(n365); inp('doy').value = String(doy());
-  const label = new Date(p.date + 'T12:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+  const label = dayMonth(p.date);
   $('#daylabel').textContent = label; inp('doy').setAttribute('aria-valuetext', label);
-  $('#seasons').innerHTML = ['03-20', '06-21', '09-22', '12-21'].map((d, i) => `<button data-d="${y}-${d}" style="left:${((doy(`${y}-${d}`) - 1) / (n365 - 1)) * 100}%" class="tick" title="${i % 2 ? 'Solstice' : 'Équinoxe'}" aria-pressed="${p.date === `${y}-${d}`}">${S[i]}<b>${Number(d.slice(3))} ${['mars', 'juin', 'sept.', 'déc.'][i]}</b></button>`).join('');
+  $('#seasons').innerHTML = ['03-20', '06-21', '09-22', '12-21'].map((d, i) => `<button data-d="${y}-${d}" style="left:${((doy(`${y}-${d}`) - 1) / (n365 - 1)) * 100}%" class="tick" title="${i % 2 ? 'Solstice' : L('Équinoxe', 'Equinox')}" aria-pressed="${p.date === `${y}-${d}`}">${S[i]}<b>${Number(d.slice(3))} ${L('mars juin sept. déc.', 'Mar Jun Sep Dec').split(' ')[i]}</b></button>`).join('');
   const len = day.always === 'day' ? 1440 : day.always === 'night' ? 0 : day.rise !== null && day.set !== null ? (day.set - day.rise + 1440) % 1440 : null;
-  $('#daylen').textContent = day.always === 'day' ? 'Jour permanent' : day.always === 'night' ? 'Nuit permanente' : len === null ? '' : `${dur(len / 60)} de jour`;
+  $('#daylen').textContent = day.always === 'day' ? L('Jour permanent', 'Midnight sun') : day.always === 'night' ? L('Nuit permanente', 'Polar night') : len === null ? '' : `${dur(len / 60)} ${L('de jour', 'of daylight')}`;
   // Le jour peut enjamber minuit : la bande claire n'est tracée que dans le cas courant.
   const wrap = day.rise !== null && day.set !== null && day.set < day.rise;
   inp('minutes').style.setProperty('--a', String(day.always === 'night' ? 1 : day.always || wrap ? 0 : (day.rise ?? 0) / 1439));
   inp('minutes').style.setProperty('--b', String(day.always || wrap ? 1 : (day.set ?? 1439) / 1439));
   const mk = (m: number | null, t: string, c: string) => (m === null ? '' : `<button data-min="${m}" class="tick ${c}" style="left:${(m / 1439) * 100}%" aria-pressed="${m === p.minutes}">${t}<b>${hm(m)}</b></button>`);
   $('#marks').classList.toggle('tight', len !== null && len < 330);
-  $('#marks').innerHTML = '<i class="pin"></i>' + mk(day.rise, 'Lever', 'rise') + (day.always === 'night' ? '' : mk(day.noon, 'Zénith', 'noon')) + mk(day.set, 'Coucher', 'set');
+  $('#marks').innerHTML = '<i class="pin"></i>' + mk(day.rise, L('Lever', 'Sunrise'), 'rise') + (day.always === 'night' ? '' : mk(day.noon, L('Zénith', 'Solar noon'), 'noon')) + mk(day.set, L('Coucher', 'Sunset'), 'set');
   showHold();
   document.querySelectorAll<HTMLElement>('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
   document.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
-  $('#mode-note').textContent = { instant: "Les taches de soleil au sol à l'heure choisie. Quand le soleil est bas, il touche surtout les murs : regardez la vue 3D.", hours: 'Le nombre d\'heures de soleil direct reçues par le sol dans la journée. Survolez le plan pour lire les horaires.', moments: 'Le moment qui apporte le plus de soleil à chaque endroit du sol. Plus la couleur est soutenue, plus il y reste longtemps.', lux: "L'éclairement estimé à 80 cm du sol : soleil, ciel et reflets sur les parois. Un bureau confortable demande environ 500 lux." }[mode];
-  $('#legend').innerHTML = mode === 'instant' ? `<div style="justify-content:start;gap:8px;align-items:center"><i style="width:22px;height:14px;margin:0;background:rgb(${SUN_RGB})"></i>Soleil direct</div>${outdoor && !model ? '<div class="key"><i style="background:rgb(38 54 92 / .45)"></i>Ombre dehors</div>' : ''}`
-    : mode === 'moments' ? PERIODS.map((t, i) => { const a = hm((day.noon + 1320) % 1440), b = hm((day.noon + 120) % 1440); return `<div class="key"><i style="background:rgb(${PERIOD_RGB[i]})"></i>${t}, ${[`avant ${a}`, `${a} à ${b}`, `après ${b}`][i]}</div>`; }).join('')
-    : mode === 'hours' ? `Soleil direct dans la journée<i style="background:${cssRamp}"></i><div><span>0 h</span><span>${scale.hours / 2} h</span><span>${scale.hours} h et plus</span></div>`
-      : `Éclairement (lux)<i style="background:${cssRamp}"></i><div><span>30</span><span>${lux(Math.sqrt(30 * scale.lux))}</span><span>${fmt(scale.lux)} et plus</span></div>`;
+  $('#mode-note').textContent = { instant: L('Les taches de soleil au sol à l\'heure choisie. Quand le soleil est bas, il touche surtout les murs : regardez la vue 3D.', 'Patches of sun on the floor at the chosen time. When the sun is low it mostly hits the walls: see the 3D view.'), hours: L('Le nombre d\'heures de soleil direct reçues par le sol dans la journée. Survolez le plan pour lire les horaires.', 'Hours of direct sun the floor gets during the day. Hover over the plan to read the times.'), moments: L('Le moment qui apporte le plus de soleil à chaque endroit du sol. Plus la couleur est soutenue, plus il y reste longtemps.', 'The part of the day that brings the most sun to each spot. The stronger the colour, the longer it stays.'), lux: L('L\'éclairement estimé à 80 cm du sol : soleil, ciel et reflets sur les parois. Un bureau confortable demande environ 500 lux.', 'Estimated light level 80 cm above the floor: sun, sky and reflections off the walls. A comfortable desk needs about 500 lux.') }[mode];
+  $('#legend').innerHTML = mode === 'instant' ? `<div style="justify-content:start;gap:8px;align-items:center"><i style="width:22px;height:14px;margin:0;background:rgb(${SUN_RGB})"></i>${L('Soleil direct', 'Direct sun')}</div>${outdoor && !model ? `<div class="key"><i style="background:rgb(38 54 92 / .45)"></i>${L('Ombre dehors', 'Shade outdoors')}</div>` : ''}`
+    : mode === 'moments' ? PERIODS().map((t, i) => { const a = hm((day.noon + 1320) % 1440), b = hm((day.noon + 120) % 1440); return `<div class="key"><i style="background:rgb(${PERIOD_RGB[i]})"></i>${t}, ${[`${L('avant', 'before')} ${a}`, `${a} ${L('à', 'to')} ${b}`, `${L('après', 'after')} ${b}`][i]}</div>`; }).join('')
+    : mode === 'hours' ? `${L('Soleil direct dans la journée', 'Direct sun during the day')}<i style="background:${cssRamp}"></i><div><span>0 h</span><span>${scale.hours / 2} h</span><span>${scale.hours} h ${L('et plus', 'or more')}</span></div>`
+      : `${L('Éclairement (lux)', 'Light level (lux)')}<i style="background:${cssRamp}"></i><div><span>30</span><span>${lux(Math.sqrt(30 * scale.lux))}</span><span>${fmt(scale.lux)} ${L('et plus', 'or more')}</span></div>`;
 }
 function turnHouse(d: number) {
   // Tourner la maison vers la droite revient à faire tourner le nord du plan vers la gauche.
   turned += d; setNorth(p.north - d, true); if (tab === '3d') view?.turn(-d);
-  $('#turned').textContent = turned ? `${turned > 0 ? '+' : '−'}${Math.abs(turned)}° depuis le départ` : 'Position de départ';
+  showTurn();
 }
+function showTurn() { $('#turned').textContent = turned ? `${turned > 0 ? '+' : '−'}${Math.abs(turned)}° ${L('depuis le départ', 'from the start')}` : L('Position de départ', 'Starting position'); }
 $('#turn').addEventListener('click', (e) => { const d = Number((e.target as HTMLElement).dataset.turn); if (d) turnHouse(d); });
 // ---- Voisins et relief ----
 const SITE = 'plein-sud-alentours';
-let aroundAt: Geo = { lat: 0, lon: 0 }, siteAsk = 0, nearState = '';
+let aroundAt: Geo = { lat: 0, lon: 0 }, siteAsk = 0;
+/** Message en cours, sous forme de fonction pour suivre un changement de langue. */
+let nearState = () => '';
 /** Remet les alentours en place quand la maison, son orientation ou sa position ont changé. */
 function placeAround() {
   let next: Around | null = around, key = '';
@@ -373,32 +381,36 @@ function placeAround() {
   drawNear(); nearNote();
 }
 function drawNear() { const a = model ? { x: 0, y: 0 } : anchor(); view?.setNear(around?.solids ?? null, a.x, a.y, p.north); const o = anchor(); view?.setTrees(p.forest, a.x - o.x, a.y - o.y); }
+function horizonNote(alt: number, top: number, az: number, lost: number) {
+  const a = fmt(alt), t = fmt(top, 1), way = heading(az);
+  return L(`Altitude ${a} m. L'horizon monte jusqu'à ${t}° ${way} : à cette date, le relief retire ${lost ? `${lost} min` : 'moins de 2 min'} de soleil.`, `Elevation ${a} m. The horizon rises to ${t}° ${way}: on this date, terrain takes away ${lost ? `${lost} min` : 'less than 2 min'} of sun.`);
+}
 /** Dit ce qui a été trouvé, et surtout ce que cela change. */
 function nearNote() {
   const el = $('#near-note'); $('#near-box').hidden = !nearOn;
-  if (!around || !site) { el.textContent = nearState; return; }
+  if (!around || !site) { el.textContent = nearState(); return; }
   const n = around.solids.length, g = around.solids.filter((v) => v.guess).length, hz = around.site.horizon, top = hz.length ? Math.max(...hz) : 0, lost = around.lostMinutes(day), out = [];
-  if (n) out.push(`${n} bâtiments à moins de 200 m.${g ? ` ${g} n'ont pas de hauteur dans OpenStreetMap : ils comptent pour ${fmt(around.site.typical)} m.` : ''}`);
-  if (hz.length) out.push(`Altitude ${fmt(around.site.altitude ?? 0)} m. L'horizon monte jusqu'à ${fmt((top * 180) / Math.PI, 1)}° ${['au nord', 'au nord-est', "à l'est", 'au sud-est', 'au sud', 'au sud-ouest', "à l'ouest", 'au nord-ouest'][Math.round((hz.indexOf(top) * 2) / 45) % 8]} : à cette date, le relief retire ${lost ? `${lost} min` : 'moins de 2 min'} de soleil.`);
-  el.textContent = [...out, nearState].filter(Boolean).join(' ');
+  if (n) out.push(L(`${n} bâtiments à moins de 200 m.`, `${n} buildings within 200 m.`) + (g ? L(` ${g} n'ont pas de hauteur dans OpenStreetMap : ils comptent pour ${fmt(around.site.typical)} m.`, ` ${g} have no height in OpenStreetMap and are counted as ${fmt(around.site.typical)} m tall.`) : ''));
+  if (hz.length) out.push(horizonNote(around.site.altitude ?? 0, (top * 180) / Math.PI, hz.indexOf(top) * 2, lost));
+  el.textContent = [...out, nearState()].filter(Boolean).join(' ');
 }
 async function loadSite() {
   if (!nearOn) return;
   if (!site) { try { site = JSON.parse(localStorage.getItem(SITE) ?? 'null') as Site | null; } catch { site = null; } }
   // Un petit ajustement de position ne justifie pas un nouveau téléchargement.
   if (site && Math.hypot(...offset(site, p)) < 40) { geometry(true); return; }
-  const id = ++siteAsk; site = null; nearState = 'Recherche des bâtiments et du relief…'; geometry(true); nearNote();
+  const id = ++siteAsk; site = null; nearState = () => L('Recherche des bâtiments et du relief…', 'Looking up buildings and terrain…'); geometry(true); nearNote();
   try {
     const got = await fetchSite({ lat: p.lat, lon: p.lon });
     if (id !== siteAsk || !nearOn) return;
-    site = got.site; nearState = got.missing.length ? `Non reçu : ${got.missing.join(' et ')}. Désactivez puis réactivez pour réessayer.` : '';
+    site = got.site; nearState = () => (got.missing.length ? L(`Non reçu : ${got.missing.map((m) => (m === 'relief' ? 'le relief' : 'les bâtiments voisins')).join(' et ')}. Désactivez puis réactivez pour réessayer.`, `Not received: ${got.missing.map((m) => (m === 'relief' ? 'terrain' : 'nearby buildings')).join(' and ')}. Turn it off and on again to retry.`) : '');
     // Une réponse incomplète n'est pas gardée, pour être redemandée la prochaine fois.
     if (!got.missing.length) try { localStorage.setItem(SITE, JSON.stringify(site)); } catch { /* stockage plein : on retéléchargera */ }
-  } catch { if (id !== siteAsk) return; nearState = "Les bâtiments et le relief n'ont pas pu être chargés. Vérifiez la connexion, puis réactivez."; }
+  } catch { if (id !== siteAsk) return; nearState = () => L('Les bâtiments et le relief n\'ont pas pu être chargés. Vérifiez la connexion, puis réactivez.', 'Buildings and terrain could not be loaded. Check your connection, then turn this on again.'); }
   geometry(true); nearNote();
 }
 $('#near').addEventListener('click', () => {
-  nearOn = !nearOn; localStorage.setItem('plein-sud-voisins', nearOn ? '1' : '0'); siteAsk++; nearState = '';
+  nearOn = !nearOn; localStorage.setItem('plein-sud-voisins', nearOn ? '1' : '0'); siteAsk++; nearState = () => '';
   if (nearOn) { p.anchor ??= anchor(); persist(); if (site && !(site.buildings.length && site.horizon.length)) site = null; syncForm(); void loadSite(); } else { syncForm(); geometry(true); }
 });
 /** Point du plan placé aux coordonnées GPS. */
@@ -419,7 +431,7 @@ function groundMap() {
   patchT = window.setTimeout(() => { if (!view || !mapOn || tab !== '3d') return; const a = model ? { x: 0, y: 0 } : anchor(); mapPatch(patch, p as Geo, 120); view.setMap(patch, 120, a.x, a.y, p.north); }, 60);
 }
 onTile(() => { if (!mapOn) return; if (tab === '3d') groundMap(); else editor.draw(); });
-onTileFailure(() => toast("La carte OpenStreetMap ne répond pas. Vérifiez la connexion, puis réactivez la carte."));
+onTileFailure(() => toast(L('La carte OpenStreetMap ne répond pas. Vérifiez la connexion, puis réactivez la carte.', 'The OpenStreetMap map is not responding. Check your connection, then turn the map on again.')));
 function setMapOn(on: boolean) {
   mapOn = on; localStorage.setItem('plein-sud-carte', on ? '1' : '0');
   // Fige le point d'attache, pour que la carte ne glisse pas quand on modifie les murs.
@@ -442,8 +454,8 @@ const fromDoy = (n: number) => new Date(Date.UTC(Number(p.date.slice(0, 4)), 0, 
 function levelBar() {
   const el = $('#levels'); el.hidden = tab !== '3d';
   const b = (id: string, t: string, on: boolean) => `<button data-level="${id}" aria-pressed="${on}">${t}</button>`;
-  el.innerHTML = model ? (model.levels.length ? b('all', 'Avec le toit', model.level === null) + model.levels.map((_, i) => b(String(i), model!.levels.length > 1 ? `Niveau ${i + 1}` : 'Sans plafond', model!.level === i)).join('') : '')
-    : scene?.rooms.length ? b('on', 'Avec plafond', roofOn) + b('off', 'Sans plafond', !roofOn) : '';
+  el.innerHTML = model ? (model.levels.length ? b('all', L('Avec le toit', 'With roof'), model.level === null) + model.levels.map((_, i) => b(String(i), model!.levels.length > 1 ? `${L('Niveau', 'Level')} ${i + 1}` : L('Sans plafond', 'No ceiling'), model!.level === i)).join('') : '')
+    : scene?.rooms.length ? b('on', L('Avec plafond', 'With ceiling'), roofOn) + b('off', L('Sans plafond', 'No ceiling'), !roofOn) : '';
 }
 function setLevel(i: number | null) {
   if (!model || !view) return;
@@ -475,13 +487,13 @@ inp('gps').addEventListener('change', () => {
   if (m?.[2] && /s/i.test(m[2])) la = -la; if (m?.[4] && /[ow]/i.test(m[4])) lo = -lo;
   const ok = Math.abs(la) <= 90 && Math.abs(lo) <= 180;
   inp('gps').setAttribute('aria-invalid', String(!ok));
-  if (!ok) { $('#gps-note').textContent = 'Écrivez la latitude puis la longitude, par exemple 48.8566, 2.3522.'; return; }
+  if (!ok) { $('#gps-note').textContent = L('Écrivez la latitude puis la longitude, par exemple 48.8566, 2.3522.', 'Enter latitude then longitude, for example 48.8566, 2.3522.'); return; }
   setPlace(la, lo);
 });
 function setPlace(la: number, lo: number) { p.lat = la; p.lon = lo; year = null; groundMap(); inp('gps').setAttribute('aria-invalid', 'false'); setDate(p.date); void loadSite(); }
 $('#locate').addEventListener('click', () => {
-  if (!navigator.geolocation) { toast('Ce navigateur ne donne pas la position. Saisissez les coordonnées.'); return; }
-  navigator.geolocation.getCurrentPosition((g) => setPlace(g.coords.latitude, g.coords.longitude), () => toast("La position n'a pas pu être lue. Autorisez la localisation ou saisissez les coordonnées."), { timeout: 10000 });
+  if (!navigator.geolocation) { toast(L('Ce navigateur ne donne pas la position. Saisissez les coordonnées.', 'This browser does not share your location. Enter the coordinates.')); return; }
+  navigator.geolocation.getCurrentPosition((g) => setPlace(g.coords.latitude, g.coords.longitude), () => toast(L('La position n\'a pas pu être lue. Autorisez la localisation ou saisissez les coordonnées.', 'Your location could not be read. Allow location access or enter the coordinates.')), { timeout: 10000 });
 });
 $('#sky').addEventListener('change', (e) => { p.sky = (e.target as HTMLSelectElement).value as Project['sky']; persist(); time(); if (model) results(); });
 $('#reflect').addEventListener('change', (e) => { p.reflect = Number((e.target as HTMLSelectElement).value); persist(); geometry(true); });
@@ -499,11 +511,11 @@ inp('north').addEventListener('change', () => { if (Number.isFinite(inp('north')
 }
 function showHold() {
   const sun = p.hold === 'sun', b = $('#hold');
-  $('#daytrack').dataset.hold = p.hold; b.textContent = sun ? 'Suit le soleil' : 'Heure fixe';
-  b.title = `Quand la date change, ${sun ? "l'heure garde sa place entre lever, zénith et coucher" : "l'heure ne change pas"}. Cliquez pour inverser.`;
+  $('#daytrack').dataset.hold = p.hold; b.textContent = sun ? L('Suit le soleil', 'Follows the sun') : L('Heure fixe', 'Fixed time');
+  b.title = sun ? L('Quand la date change, l\'heure garde sa place entre lever, zénith et coucher. Cliquez pour inverser.', 'When the date changes, the time keeps its place between sunrise, solar noon and sunset. Click to switch.') : L('Quand la date change, l\'heure ne change pas. Cliquez pour inverser.', 'When the date changes, the clock time stays the same. Click to switch.');
 }
 function setHold(h: Project['hold']) { if (p.hold === h) return; p.hold = h; keepPlace(); persist(); showHold(); }
-$('#hours').innerHTML = '<i class="pin"></i>' + [0, 3, 6, 9, 12, 15, 18, 21].map((h) => `<span class="tick" style="left:${((h * 60) / 1439) * 100}%">${h} h</span>`).join('');
+const showHours = () => { $('#hours').innerHTML = '<i class="pin"></i>' + [0, 3, 6, 9, 12, 15, 18, 21].map((h) => `<span class="tick" style="left:${((h * 60) / 1439) * 100}%">${hour(h * 60)}</span>`).join(''); };
 $('#hold').addEventListener('click', () => setHold(p.hold === 'sun' ? 'clock' : 'sun'));
 {
   // Au-dessus de la barre, on fixe l'heure ; en dessous, la place du soleil. Saisir la pastille ne change pas ce choix.
@@ -526,7 +538,7 @@ function setMinutes(m: number) { stop(); p.minutes = m; keepPlace(); persist(); 
 inp('minutes').addEventListener('input', () => setMinutes(Number(inp('minutes').value)));
 $('#marks').addEventListener('click', (e) => { const m = (e.target as HTMLElement).closest<HTMLElement>('[data-min]')?.dataset.min; if (m) { setHold('sun'); setMinutes(Number(m)); } });
 let playing = 0, playingYear = false;
-function stop() { if (!playing) return; cancelAnimationFrame(playing); playing = 0; $('#play').textContent = $('#play-year').textContent = 'Lire'; if (!playingYear) keepPlace(); persist(); if (playingYear) heavy(); else if (model) results(); playingYear = false; }
+function stop() { if (!playing) return; cancelAnimationFrame(playing); playing = 0; $('#play').textContent = $('#play-year').textContent = L('Lire', 'Play'); if (!playingYear) keepPlace(); persist(); if (playingYear) heavy(); else if (model) results(); playingYear = false; }
 $('#play').addEventListener('click', () => {
   const was = playing && !playingYear; stop(); if (was) return;
   const a = day.rise ?? 0, b = day.set !== null && day.set > a ? day.set : 1435;
@@ -563,14 +575,14 @@ function getView(): Promise<View3D> {
 async function setTab(t: 'plan' | '3d') {
   tab = t; $('#plan').toggleAttribute('hidden', t !== 'plan'); $('#view3d').hidden = t !== '3d'; $('#tip').hidden = true;
   syncForm(); hint();
-  if (t === '3d') { try { const first = !view, v = await getView(); if (first) v.fit(); } catch { toast("La vue 3D n'a pas pu démarrer : WebGL semble indisponible dans ce navigateur."); tab = 'plan'; $('#plan').hidden = false; $('#view3d').hidden = true; syncForm(); return; } }
+  if (t === '3d') { try { const first = !view, v = await getView(); if (first) v.fit(); } catch { toast(L('La vue 3D n\'a pas pu démarrer : WebGL semble indisponible dans ce navigateur.', 'The 3D view could not start: WebGL seems unavailable in this browser.')); tab = 'plan'; $('#plan').hidden = false; $('#view3d').hidden = true; syncForm(); return; } }
   time(); groundMap();
 }
 $('#tabs').addEventListener('click', (e) => { const t = (e.target as HTMLElement).dataset.tab as 'plan' | '3d' | undefined; if (!t) return; if (t === 'plan' && model) dropModel(); void setTab(t); });
 $('#imp-plan').addEventListener('click', () => inp('f-plan').click());
 $('#imp-model').addEventListener('click', () => inp('f-model').click());
 $('#open').addEventListener('click', () => inp('f-open').click());
-function onFile(id: string, fn: (f: File) => Promise<void>) { inp(id).addEventListener('change', async () => { const f = inp(id).files?.[0]; inp(id).value = ''; if (!f) return; try { await fn(f); } catch (e) { console.error(e); toast(e instanceof Error && /[àâéèêëîïôùûç]|modèle|fichier|projet/i.test(e.message) ? e.message : `Impossible de lire « ${f.name} ». Le fichier est peut-être abîmé ou dans un autre format.`); } }); }
+function onFile(id: string, fn: (f: File) => Promise<void>) { inp(id).addEventListener('change', async () => { const f = inp(id).files?.[0]; inp(id).value = ''; if (!f) return; try { await fn(f); } catch (e) { console.error(e); toast(e instanceof Notice ? e.message : L(`Impossible de lire « ${f.name} ». Le fichier est peut-être abîmé ou dans un autre format.`, `Could not read “${f.name}”. The file may be damaged or in another format.`)); } }); }
 
 async function readPlan(f: File): Promise<{ src: string; w: number; h: number }> {
   const MAX = 2000, c = document.createElement('canvas'), ctx = c.getContext('2d')!;
@@ -582,7 +594,7 @@ async function readPlan(f: File): Promise<{ src: string; w: number; h: number }>
     const v = page.getViewport({ scale: MAX / Math.max(v1.width, v1.height) });
     c.width = Math.round(v.width); c.height = Math.round(v.height); white();
     await page.render({ canvas: c, canvasContext: ctx, viewport: v }).promise;
-    if (doc.numPages > 1) toast(`Ce PDF a ${doc.numPages} pages. Seule la première est utilisée.`);
+    if (doc.numPages > 1) toast(L(`Ce PDF a ${doc.numPages} pages. Seule la première est utilisée.`, `This PDF has ${doc.numPages} pages. Only the first one is used.`));
   } else {
     const url = URL.createObjectURL(f), im = new Image();
     try { im.src = url; await im.decode(); } finally { URL.revokeObjectURL(url); }
@@ -594,13 +606,13 @@ async function readPlan(f: File): Promise<{ src: string; w: number; h: number }>
 onFile('f-plan', async (f) => {
   const im = await readPlan(f);
   if (p.sample) { p.north = 0; p.walls = []; p.openings = []; p.names = []; p.forest = []; p.sample = false; p.anchor = null; undo.length = 0; $<HTMLButtonElement>('#undo').disabled = true; }
-  else if (p.walls.length && (await ask({ title: 'Un dessin existe déjà', text: 'Voulez-vous repartir de zéro sur ce nouveau plan, ou garder les murs déjà tracés ?', ok: 'Repartir de zéro', no: 'Garder les murs' })) !== null) { snapshot(); p.walls = []; p.openings = []; p.names = []; p.forest = []; p.north = 0; p.anchor = null; }
+  else if (p.walls.length && (await ask({ title: L('Un dessin existe déjà', 'There is already a drawing'), text: L('Voulez-vous repartir de zéro sur ce nouveau plan, ou garder les murs déjà tracés ?', 'Do you want to start over on this new plan, or keep the walls already drawn?'), ok: L('Repartir de zéro', 'Start over'), no: L('Garder les murs', 'Keep the walls') })) !== null) { snapshot(); p.walls = []; p.openings = []; p.names = []; p.forest = []; p.north = 0; p.anchor = null; }
   dropModel();
   // Échelle provisoire : plan supposé large de 12 m, en attendant les deux points de repère.
   p.plan = { ...im, scale: 12 / im.w, x: 0, y: 0, opacity: 0.6 };
   await setTab('plan'); all(true); editor.setTool('scale');
 });
-onFile('f-open', async (f) => { let raw: unknown; try { raw = JSON.parse(await f.text()); } catch { throw new Error('Ce fichier ne contient pas de projet.'); } const q = parseProject(raw); dropModel(); p = q; undo.length = 0; $<HTMLButtonElement>('#undo').disabled = true; editor.select(null); if (nearOn || mapOn) p.anchor ??= anchor(); all(true); void loadSite(); });
+onFile('f-open', async (f) => { let raw: unknown; try { raw = JSON.parse(await f.text()); } catch { throw new Notice(L('Ce fichier ne contient pas de projet.', 'This file does not contain a project.')); } const q = parseProject(raw); dropModel(); p = q; undo.length = 0; $<HTMLButtonElement>('#undo').disabled = true; editor.select(null); if (nearOn || mapOn) p.anchor ??= anchor(); all(true); void loadSite(); });
 onFile('f-model', async (f) => {
   const v = await getView();
   await v.load(f);
@@ -609,14 +621,19 @@ onFile('f-model', async (f) => {
   try { placeModel(); } catch (e) { dropModel(); throw e; }
   outF = null; await setTab('3d'); v.fit(); setLevel(model!.level);
 });
+function modelInfo() {
+  const b = view?.model?.box; if (!model || !b) return;
+  const size = `${fmt(b.max.x - b.min.x, 1)} × ${fmt(b.max.z - b.min.z, 1)} m`, high = `${fmt(b.max.y, 1)} m`;
+  $('#model-info').textContent = L(`${model.name} : ${size} au sol, ${high} de haut.`, `${model.name}: ${size} footprint, ${high} high.`);
+}
 function placeModel() {
   if (!model || !view) return;
   const b = view.place(model.unit, model.up); model.height = b.max.y; model.floor = Math.min(0.3, b.max.y / 4); model.cut = Math.round(b.max.y * 100) / 100;
   dayCache.clear(); placeAround();
   $<HTMLSelectElement>('#m-unit').value = String(model.unit); $<HTMLSelectElement>('#m-up').value = model.up; inp('m-floor').value = String(Math.round(model.floor * 100) / 100); inp('m-cut').value = String(model.cut);
-  $('#model-info').textContent = `${model.name} : ${fmt(b.max.x - b.min.x, 1)} × ${fmt(b.max.z - b.min.z, 1)} m au sol, ${fmt(b.max.y, 1)} m de haut.`;
+  modelInfo();
   model.levels = view.model!.levels();
-  if (!model.levels.length) toast("Aucun niveau n'a été reconnu dans ce modèle. Vérifiez l'unité et l'axe vertical, ou réglez « Couper à » à la main.");
+  if (!model.levels.length) toast(L('Aucun niveau n\'a été reconnu dans ce modèle. Vérifiez l\'unité et l\'axe vertical, ou réglez « Couper à » à la main.', 'No level was recognised in this model. Check the unit and vertical axis, or set “Cut at” by hand.'));
   setLevel(model.levels.length ? 0 : null);
 }
 for (const id of ['m-unit', 'm-up']) $('#' + id).addEventListener('change', () => { if (!model) return; model.unit = Number($<HTMLSelectElement>('#m-unit').value); model.up = $<HTMLSelectElement>('#m-up').value as UpAxis; placeModel(); view?.fit(); setLevel(model.level); });
@@ -634,13 +651,28 @@ $('#forest').addEventListener('click', (e) => {
 $('#rescale').addEventListener('click', () => { void setTab('plan'); editor.setTool('scale'); });
 $('#drop-plan').addEventListener('click', () => { p.plan = null; if (editor.tool === 'scale') editor.setTool('select'); syncForm(); editor.draw(); persist(); });
 $('#new').addEventListener('click', async () => {
-  if (!p.sample && p.walls.length && (await ask({ title: 'Nouveau projet', text: 'Le plan actuel sera effacé. Enregistrez-le avant si vous voulez le garder.', ok: 'Effacer et recommencer' })) === null) return;
+  if (!p.sample && p.walls.length && (await ask({ title: L('Nouveau projet', 'New project'), text: L('Le plan actuel sera effacé. Enregistrez-le avant si vous voulez le garder.', 'The current plan will be erased. Save it first if you want to keep it.'), ok: L('Effacer et recommencer', 'Erase and start over') })) === null) return;
   dropModel(); p = { ...emptyProject(), lat: p.lat, lon: p.lon, date: p.date, minutes: p.minutes }; undo.length = 0; $<HTMLButtonElement>('#undo').disabled = true;
   editor.select(null); await setTab('plan'); all(true); editor.setTool('wall');
 });
 $('#save').addEventListener('click', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(p)], { type: 'application/json' })); a.download = `plein-sud-${p.date}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); });
 
+// ---- Langue ----
+/** Réécrit tous les textes ; le projet et le modèle importé restent en place. */
+function relabel() {
+  translatePage(); showHours();
+  document.querySelectorAll<HTMLElement>('[data-lang]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
+  if (p.sample) { p.names = sampleProject().names; roomSel = null; }
+}
+$('#lang').addEventListener('click', (e) => {
+  const l = (e.target as HTMLElement).dataset.lang as Lang | undefined; if (!l || l === lang) return;
+  stop(); setLang(l); relabel(); $('#play').textContent = $('#play-year').textContent = L('Lire', 'Play');
+  if ($('#turned').textContent) showTurn();
+  modelInfo(); syncForm(); geometry(true); props();
+});
+
 $<HTMLButtonElement>('#undo').disabled = true;
+relabel();
 setOutdoorScale(outdoor);
 if (mapOn || nearOn) p.anchor ??= anchor();
 all(true);

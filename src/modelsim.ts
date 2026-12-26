@@ -4,6 +4,7 @@ import { MeshBVH } from 'three-mesh-bvh';
 import { type DayMaps, type Field, MARGIN, STEP, dayMaps, lightOn, planDir, withinMargin } from './sim';
 import { type DaySun, type Sun, outdoorLux } from './sun';
 import type { Sky } from './model';
+import { L, Notice } from './i18n';
 import type { Around } from './near';
 
 /** Vitrages : laissés de côté par les ombres comme par le calcul. */
@@ -45,7 +46,7 @@ export class ModelSim {
       for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld); arr.set([v.x, v.y, v.z], i * 3); }
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(arr, 3)); geos.push(g);
     });
-    if (!geos.length) throw new Error('Ce modèle ne contient aucune surface opaque.');
+    if (!geos.length) throw new Notice(L('Ce modèle ne contient aucune surface opaque.', 'This model has no opaque surface.'));
     const g = mergeGeometries(geos);
     this.bvh = new MeshBVH(g);
     g.computeBoundingBox(); this.box.copy(g.boundingBox!);

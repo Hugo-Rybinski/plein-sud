@@ -1,3 +1,5 @@
+import { L, Notice } from './i18n';
+
 /** Toutes les longueurs sont en mètres. Repère du plan : x vers la droite, y vers le bas. */
 export type WallKind = 'wall' | 'partition' | 'obstacle';
 export interface Wall {
@@ -80,8 +82,8 @@ export function sampleProject(): Project {
   open(p3, 'door', 1, 0.85, 0, 2.05);
   open(mid, 'door', 8.6, 0.85, 0, 2.05);
   p.names = [
-    { x: 3.5, y: 6, name: 'Séjour' }, { x: 9, y: 6, name: 'Cuisine' }, { x: 2, y: 1.8, name: 'Chambre 1' },
-    { x: 5.3, y: 1.8, name: 'Salle de bain' }, { x: 8.8, y: 1.8, name: 'Chambre 2' },
+    { x: 3.5, y: 6, name: L('Séjour', 'Living room') }, { x: 9, y: 6, name: L('Cuisine', 'Kitchen') }, { x: 2, y: 1.8, name: L('Chambre 1', 'Bedroom 1') },
+    { x: 5.3, y: 1.8, name: L('Salle de bain', 'Bathroom') }, { x: 8.8, y: 1.8, name: L('Chambre 2', 'Bedroom 2') },
   ];
   return p;
 }
@@ -90,7 +92,7 @@ const num = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'nu
 
 /** Relit un projet venant d'un fichier ou du stockage local, sans jamais lui faire confiance. */
 export function parseProject(raw: unknown): Project {
-  if (!raw || typeof raw !== 'object' || !Array.isArray((raw as Project).walls)) throw new Error('Ce fichier ne contient pas de projet.');
+  if (!raw || typeof raw !== 'object' || !Array.isArray((raw as Project).walls)) throw new Notice(L('Ce fichier ne contient pas de projet.', 'This file does not contain a project.'));
   const r = raw as Partial<Project>;
   const d = emptyProject();
   const xy = (v: unknown) => num(v, 0, -1e4, 1e4);

@@ -1,6 +1,7 @@
 import { type Opening, type Project, type Wall, uid, wallLength, wallThickness } from './model';
 import { type Field, type Scene, planDir } from './sim';
 import type { Sun } from './sun';
+import { L, compass, locale } from './i18n';
 import { type Geo, drawMap } from './osm';
 import type { Solid } from './near';
 
@@ -295,7 +296,7 @@ export class Editor {
       ctx.strokeStyle = sel ? BLUE : w.kind === 'obstacle' ? '#8a94a6' : INK;
       ctx.setLineDash(w.kind === 'obstacle' ? [8, 5] : []);
       ctx.beginPath(); ctx.moveTo(X(w.ax), Y(w.ay)); ctx.lineTo(X(w.bx), Y(w.by)); ctx.stroke(); ctx.setLineDash([]);
-      if (w.kind === 'obstacle') this.label(`${fmt(w.height ?? 6, 1)} m de haut`, X((w.ax + w.bx) / 2), Y((w.ay + w.by) / 2) - 14, INK);
+      if (w.kind === 'obstacle') this.label(`${fmt(w.height ?? 6, 1)} m ${L('de haut', 'high')}`, X((w.ax + w.bx) / 2), Y((w.ay + w.by) / 2) - 14, INK);
     }
     // Une étiquette par groupe d'arbres de même hauteur, sans surcharger le bois.
     const tags: P[] = [];
@@ -343,7 +344,7 @@ export class Editor {
     ctx.lineWidth = 2.5; ctx.strokeStyle = '#b3261e'; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -R); ctx.stroke();
     ctx.strokeStyle = '#33415c'; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, R); ctx.stroke();
     ctx.restore();
-    if (!g) { const k = Math.min(W, H) * 0.4; ['N', 'E', 'S', 'O'].forEach((t, i) => { const [dx, dy] = planDir((i * Math.PI) / 2, p.north); this.label(t, cx + dx * k, cy + dy * k, i ? '#33415c' : '#b3261e', 700); }); }
+    if (!g) { const k = Math.min(W, H) * 0.4; compass().forEach((t, i) => { const [dx, dy] = planDir((i * Math.PI) / 2, p.north); this.label(t, cx + dx * k, cy + dy * k, i ? '#33415c' : '#b3261e', 700); }); }
   }
 
   /** Course du soleil autour de la maison : l'arc va du lever au coucher. */
@@ -355,7 +356,7 @@ export class Editor {
     ctx.strokeStyle = '#c3cddc'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.stroke();
     const { now, path } = this.host.sun();
     if (path.length > 1) { ctx.strokeStyle = '#f0a020'; ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.beginPath(); path.forEach((s, i) => { const [x, y] = at(s.az); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); }); ctx.stroke(); ctx.lineCap = 'butt'; }
-    ['N', 'E', 'S', 'O'].forEach((t, i) => { const [x, y] = at((i * Math.PI) / 2, R + 17); this.label(t, x, y, i ? '#5b687f' : '#b3261e', 700); });
+    compass().forEach((t, i) => { const [x, y] = at((i * Math.PI) / 2, R + 17); this.label(t, x, y, i ? '#5b687f' : '#b3261e', 700); });
     if (now.alt > 0) {
       const [x, y] = at(now.az), [ex, ey] = at(now.az, R * 0.86);
       ctx.strokeStyle = '#f0a020'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke();
@@ -369,4 +370,4 @@ export class Editor {
   }
 }
 export const isField = (t: EventTarget | null) => t instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(t.tagName);
-export const fmt = (v: number, d = 0) => v.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
+export const fmt = (v: number, d = 0) => v.toLocaleString(locale(), { minimumFractionDigits: d, maximumFractionDigits: d });

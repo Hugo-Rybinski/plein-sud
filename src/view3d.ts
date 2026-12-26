@@ -5,6 +5,7 @@ import { type Field, type Scene, planDir } from './sim';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ModelSim, isGlass } from './modelsim';
 import type { Sun } from './sun';
+import { L, Notice, compass } from './i18n';
 import type { Solid } from './near';
 
 export type UpAxis = 'y' | 'z';
@@ -168,7 +169,7 @@ export class View3D {
     if (ext === 'glb' || ext === 'gltf') { const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js'); o = (await new GLTFLoader().parseAsync(ext === 'glb' ? buf : new TextDecoder().decode(buf), '')).scene; }
     else if (ext === 'obj') { const { OBJLoader } = await import('three/examples/jsm/loaders/OBJLoader.js'); o = new OBJLoader().parse(new TextDecoder().decode(buf)); }
     else if (ext === 'stl') { const { STLLoader } = await import('three/examples/jsm/loaders/STLLoader.js'); o = new THREE.Mesh(new STLLoader().parse(buf), new THREE.MeshStandardMaterial({ color: '#f1efe9' })); }
-    else throw new Error('Format 3D non pris en charge. Utilisez un fichier GLB, glTF, OBJ ou STL.');
+    else throw new Notice(L('Format 3D non pris en charge. Utilisez un fichier GLB, glTF, OBJ ou STL.', 'Unsupported 3D format. Use a GLB, glTF, OBJ or STL file.'));
     this.raw = o;
   }
   /** Applique l'unité et l'axe vertical, puis prépare le lancer de rayons. Renvoie la hauteur du modèle. */
@@ -229,7 +230,7 @@ export class View3D {
     const R = r * 1.45, at = (q: Sun) => c.clone().setY(0).addScaledVector(ModelSim.dir(q, p.north), R);
     if (path.length > 1) this.sunG.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(path.map(at)), 80, r * 0.009, 6), new THREE.MeshBasicMaterial({ color: '#f0a020' })));
     if (up) { const m = new THREE.Mesh(new THREE.SphereGeometry(r * 0.055, 24, 16), new THREE.MeshBasicMaterial({ color: '#ffb629' })); m.position.copy(at(sun)); this.sunG.add(m); }
-    ['N', 'E', 'S', 'O'].forEach((t, i) => { const [dx, dz] = planDir((i * Math.PI) / 2, p.north), l = letter(t, i ? '#33415c' : '#b3261e'); l.position.set(c.x + dx * R, this.ground.position.y + r * 0.08, c.z + dz * R); l.scale.setScalar(r * 0.17); this.sunG.add(l); });
+    compass().forEach((t, i) => { const [dx, dz] = planDir((i * Math.PI) / 2, p.north), l = letter(t, i ? '#33415c' : '#b3261e'); l.position.set(c.x + dx * R, this.ground.position.y + r * 0.08, c.z + dz * R); l.scale.setScalar(r * 0.17); this.sunG.add(l); });
     if (gridY !== null) this.sunG.add(northGrid(R * 0.97, p.north, c.x, gridY + 0.025, c.z));
     if (this.overlay) { this.scene.remove(this.overlay); const m = this.overlay.material as THREE.MeshBasicMaterial; m.map?.dispose(); m.dispose(); this.overlay.geometry.dispose(); this.overlay = null; }
     if (this.outer) { this.scene.remove(this.outer); const m = this.outer.material as THREE.MeshBasicMaterial; m.map?.dispose(); m.dispose(); this.outer = null; }
