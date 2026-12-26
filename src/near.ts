@@ -3,6 +3,7 @@
  * Tout est exprimé en mètres autour du point GPS, x vers l'est et y vers le sud.
  */
 import { type Geo, metersPerUnit, toUnit } from './osm';
+import { loadHeights } from './terrain';
 import type { Grove } from './model';
 import type { DaySun, Sun } from './sun';
 
@@ -61,15 +62,12 @@ const DEG = Math.PI / 180, EARTH_R = 6371000;
 /** Altitude autour du point, à partir de tuiles d'un niveau de zoom, bonne jusqu'à `reach` mètres. */
 async function terrain(g: Geo, z: number, reach: number): Promise<Height> {
   const n = 2 ** z, u = toUnit(g), M = metersPerUnit(g.lat), px = 256 * n, x0 = Math.floor((u.x - reach / M) * n), x1 = Math.floor((u.x + reach / M) * n), y0 = Math.max(0, Math.floor((u.y - reach / M) * n)), y1 = Math.min(n - 1, Math.floor((u.y + reach / M) * n));
-  const tiles = new Map<string, Uint8ClampedArray>();
+  const tiles = new Map<string, Float32Array>();
   await Promise.all(Array.from({ length: (x1 - x0 + 1) * (y1 - y0 + 1) }, async (_, i) => {
     const x = x0 + (i % (x1 - x0 + 1)), y = y0 + Math.floor(i / (x1 - x0 + 1));
-    const r = await fetch(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${((x % n) + n) % n}/${y}.png`, { signal: AbortSignal.timeout(25000) });
-    if (!r.ok) throw new Error(`Relief ${r.status}`);
-    const im = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }), c = document.createElement('canvas'); c.width = c.height = 256;
-    const ctx = c.getContext('2d', { willReadFrequently: true })!; ctx.drawImage(im, 0, 0); tiles.set(`${x}/${y}`, ctx.getImageData(0, 0, 256, 256).data);
+    tiles.set(`${x}/${y}`, await loadHeights(z, x, y));
   }));
-  const at = (i: number, j: number) => { const d = tiles.get(`${Math.floor(i / 256)}/${Math.floor(j / 256)}`); if (!d) return 0; const o = ((((i % 256) + 256) % 256) + (j % 256) * 256) * 4; return d[o] * 256 + d[o + 1] + d[o + 2] / 256 - 32768; };
+  const at = (i: number, j: number) => { const d = tiles.get(`${Math.floor(i / 256)}/${Math.floor(j / 256)}`); if (!d) return 0; return d[(((i % 256) + 256) % 256) + (j % 256) * 256]; };
   return (x, y) => {
     const a = (u.x + x / M) * px - 0.5, b = (u.y + y / M) * px - 0.5, i = Math.floor(a), j = Math.floor(b), f = a - i, k = b - j;
     return (at(i, j) * (1 - f) + at(i + 1, j) * f) * (1 - k) + (at(i, j + 1) * (1 - f) + at(i + 1, j + 1) * f) * k;

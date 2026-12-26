@@ -45,7 +45,7 @@ label.check { flex-direction: row; justify-content: start; align-items: center; 
 #dial .ring { fill: var(--ground); stroke: #b9c4d5; stroke-width: 1.5; } #dial .n { fill: #b3261e; } #dial .s { fill: #a9b4c6; } #dial text { fill: #b3261e; font: 700 13px system-ui; }
 
 #tools { grid-row: 1; } #viewbar { grid-row: 2; } #stage { grid-row: 3; } #time { grid-row: 4; }
-#tools { display: flex; gap: 4px; padding: 8px; border-bottom: 1px solid var(--line); overflow-x: auto; } #tools .gap { flex: 1; } #tools button { border-color: transparent; padding-inline: 9px; }
+#tools { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; border-bottom: 1px solid var(--line); overflow-x: auto; } #tools .gap { flex: 1; } #tools button { border-color: transparent; padding-inline: 9px; }
 #stage { position: relative; overflow: hidden; background: var(--ground); }
 #plan, #view3d, #view3d canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 #hint { position: absolute; top: 12px; left: 50%; translate: -50% 0; margin: 0; background: var(--ink); color: #fff; padding: 7px 14px; border-radius: 6px; font-size: 13px; pointer-events: none; width: max-content; max-width: calc(100% - 24px); text-align: center; }
@@ -71,7 +71,8 @@ label.check { flex-direction: row; justify-content: start; align-items: center; 
 .marks button { min-height: 0; padding: 0 4px; line-height: 1.2; border: 0; background: none; font-size: 12.5px; color: var(--soft); } .marks button:hover { color: var(--ink); text-decoration: underline; } .marks button[aria-pressed="true"] { color: var(--ink); font-weight: 700; }
 .opts { display: flex; flex-wrap: wrap; gap: 4px; }
 #forest { position: absolute; z-index: 2; top: 12px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 10px; background: #fffffff5; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; } #forest[hidden] { display: none; } #forest label { display: flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; } #forest input { width: 58px; min-height: 30px; padding-block: 3px; } #forest button { min-height: 30px; padding: 3px 10px; }
-#osm { position: absolute; right: 12px; bottom: 54px; background: #ffffffe0; color: var(--ink); font-size: 11.5px; padding: 1px 6px; border-radius: 3px; }
+#credits { position: absolute; right: 12px; bottom: 54px; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+#credits a { background: #ffffffe0; color: var(--ink); font-size: 11.5px; padding: 1px 6px; border-radius: 3px; }
 #viewbar { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 8px; border-bottom: 1px solid var(--line); font-size: 13px; } #viewbar button { min-height: 30px; padding: 3px 10px; } #turn { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; } #turn span { margin-right: 4px; white-space: nowrap; color: var(--soft); } #turn button { padding-inline: 7px; } #turned { margin-left: 4px; font-variant-numeric: tabular-nums; color: var(--soft); white-space: nowrap; }
 
 .lead { font-size: 15px; margin: 0 0 14px; text-wrap: pretty; }

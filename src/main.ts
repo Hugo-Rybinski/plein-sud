@@ -6,6 +6,7 @@ import { type Mode, PERIOD_RGB, SUN_RGB, cssRamp, paintField, paintOutdoor, scal
 import { Around, EMPTY_SITE, type Site, fetchSite, offset } from './near';
 import { type Geo, mapPatch, moved, onTile, onTileFailure, resetTiles } from './osm';
 import { L, Notice, dayMonth, heading, lang, type Lang, monthName, setLang, translatePage } from './i18n';
+import { drawContours, onHeightFailure, retryHeights } from './terrain';
 import type { View3D, UpAxis } from './view3d';
 import type { Level } from './modelsim';
 
@@ -23,6 +24,7 @@ let p: Project = load();
 let scene: Scene | null = null, day: DaySun, path: Sun[] = [], now: Sun;
 let mode: Mode = 'instant', tab: 'plan' | '3d' = 'plan', roomSel: string | null = null;
 let grid = false, turned = 0, outdoor = true, mapOn = localStorage.getItem('plein-sud-carte') === '1';
+let contours = localStorage.getItem('plein-sud-courbes') === '1';
 const brush = { r: 3, h: 12, erase: false };
 let nearOn = localStorage.getItem('plein-sud-voisins') === '1', site: Site | null = null, around: Around | null = null, aroundKey = '';
 let outF: DayMaps | null = null, outer: { canvas: HTMLCanvasElement; field: Field } | null = null;
@@ -59,7 +61,7 @@ function ask(o: { title: string; text: string; ok: string; no?: string; label?: 
 inp('dlg-i').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#dlg-ok').click(); } });
 
 const editor = new Editor($<HTMLCanvasElement>('#plan'), {
-  project: () => p, scene: () => scene, overlay: () => (model ? null : overlay), sun: () => ({ now, path }), northGrid: () => grid, outer: () => (model ? null : outer), map: () => (mapOn && !model ? { geo: p, at: anchor() } : null), moveMap,
+  project: () => p, scene: () => scene, overlay: () => (model ? null : overlay), sun: () => ({ now, path }), northGrid: () => grid, outer: () => (model ? null : outer), map: () => (mapOn && !model ? { geo: p, at: anchor(), contours } : null), moveMap,
   near: () => { if (!around?.solids.length || model) return null; const [dx, dy] = offset(p, aroundAt); return { solids: around.solids, at: anchor(), dx, dy }; },
   brush: () => brush,
   begin: snapshot,
@@ -327,7 +329,7 @@ function syncForm() {
   $('#plan-box').hidden = !p.plan; if (p.plan) inp('opacity').value = String(p.plan.opacity);
   $('#model-box').hidden = !model; $('#tools').hidden = tab !== 'plan'; $('#zoom').hidden = false;
   levelBar();
-  $('#osm').hidden = !mapOn && !nearOn; $('#near').setAttribute('aria-pressed', String(nearOn)); nearNote(); $('#map').setAttribute('aria-pressed', String(mapOn)); $('[data-tool=map]').hidden = !mapOn;
+  $('#osm').hidden = !mapOn && !nearOn; $('#contours').hidden = !mapOn; $('#contours').setAttribute('aria-pressed', String(contours)); $('#dem').hidden = !(mapOn && contours) && !nearOn; $('#near').setAttribute('aria-pressed', String(nearOn)); nearNote(); $('#map').setAttribute('aria-pressed', String(mapOn)); $('[data-tool=map]').hidden = !mapOn;
   const seasons = L('Printemps Été Automne Hiver', 'Spring Summer Autumn Winter').split(' '), y = p.date.slice(0, 4), S = p.lat >= 0 ? seasons : [...seasons.slice(2), ...seasons.slice(0, 2)], n365 = yearDays();
   inp('doy').max = String(n365); inp('doy').value = String(doy());
   const label = dayMonth(p.date);
@@ -428,7 +430,7 @@ function groundMap() {
   if (!view) return;
   if (!mapOn) { view.setMap(null); return; }
   clearTimeout(patchT);
-  patchT = window.setTimeout(() => { if (!view || !mapOn || tab !== '3d') return; const a = model ? { x: 0, y: 0 } : anchor(); mapPatch(patch, p as Geo, 120); view.setMap(patch, 120, a.x, a.y, p.north); }, 60);
+  patchT = window.setTimeout(() => { if (!view || !mapOn || tab !== '3d') return; const a = model ? { x: 0, y: 0 } : anchor(); mapPatch(patch, p as Geo, 120, contours ? (c, seen, px) => drawContours(c, p, seen, px, 3) : undefined); view.setMap(patch, 120, a.x, a.y, p.north); }, 60);
 }
 onTile(() => { if (!mapOn) return; if (tab === '3d') groundMap(); else editor.draw(); });
 onTileFailure(() => toast(L('La carte OpenStreetMap ne répond pas. Vérifiez la connexion, puis réactivez la carte.', 'The OpenStreetMap map is not responding. Check your connection, then turn the map on again.')));
@@ -444,6 +446,8 @@ function moveMap(east: number, north: number, final: boolean) {
   Object.assign(p, moved(p, east, north)); inp('gps').value = `${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}`; editor.draw();
 }
 $('#map').addEventListener('click', () => { setMapOn(!mapOn); if (mapOn && tab === 'plan') { editor.setTool('map'); editor.zoomAt(0.3); } });
+$('#contours').addEventListener('click', () => { contours = !contours; localStorage.setItem('plein-sud-courbes', contours ? '1' : '0'); if (contours) retryHeights(); syncForm(); editor.draw(); groundMap(); });
+onHeightFailure(() => toast(L('Les altitudes ne se chargent pas : les courbes de niveau seront incomplètes. Vérifiez la connexion, puis réactivez-les.', 'Elevations are not loading, so contour lines will be incomplete. Check your connection, then turn them on again.')));
 $('#outdoor').addEventListener('click', () => { outdoor = !outdoor; setOutdoorScale(outdoor); $('#outdoor').setAttribute('aria-pressed', String(outdoor)); syncForm(); time(); heavy(); });
 $('#grid').addEventListener('click', () => { grid = !grid; $('#grid').setAttribute('aria-pressed', String(grid)); time(); });
 const DAY = 86400000;

@@ -28,6 +28,8 @@ function tile(z: number, x: number, y: number, load: boolean): HTMLImageElement 
   return i?.complete && i.naturalWidth ? i : null;
 }
 export const onTile = (f: () => void) => { waiting.add(f); };
+/** Prévient que la carte peut être redessinée. */
+export const tileArrived = () => { for (const f of waiting) f(); };
 
 /**
  * Dessine la carte, nord en haut, dans un repère en mètres centré sur g (x vers l'est, y vers le sud).
@@ -50,9 +52,10 @@ export function drawMap(ctx: CanvasRenderingContext2D, g: Geo, view: { x0: numbe
 }
 
 /** Carte carrée, nord en haut, pour servir de sol à la vue 3D. */
-export function mapPatch(canvas: HTMLCanvasElement, g: Geo, half: number) {
+export function mapPatch(canvas: HTMLCanvasElement, g: Geo, half: number, over?: (ctx: CanvasRenderingContext2D, view: { x0: number; y0: number; x1: number; y1: number }, px: number) => void) {
   const ctx = canvas.getContext('2d')!, k = canvas.width / (2 * half);
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#e4e7e2'; ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.setTransform(k, 0, 0, k, canvas.width / 2, canvas.height / 2);
-  drawMap(ctx, g, { x0: -half, y0: -half, x1: half, y1: half }, k);
+  const view = { x0: -half, y0: -half, x1: half, y1: half };
+  drawMap(ctx, g, view, k); over?.(ctx, view, k);
 }

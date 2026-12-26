@@ -3,6 +3,7 @@ import { type Field, type Scene, planDir } from './sim';
 import type { Sun } from './sun';
 import { L, compass, locale } from './i18n';
 import { type Geo, drawMap } from './osm';
+import { drawContours } from './terrain';
 import type { Solid } from './near';
 
 export type Tool = 'select' | 'wall' | 'partition' | 'window' | 'door' | 'obstacle' | 'scale' | 'map' | 'forest';
@@ -17,7 +18,7 @@ export interface EditorHost {
   northGrid: () => boolean;
   outer: () => { canvas: HTMLCanvasElement; field: Field } | null;
   /** Fond de carte : coordonnées et point du plan correspondant. */
-  map: () => { geo: Geo; at: P } | null;
+  map: () => { geo: Geo; at: P; contours: boolean } | null;
   /** Bâtiments voisins, en mètres autour du même point ; dx, dy : décalage pendant qu'on glisse la carte. */
   near: () => { solids: Solid[]; at: P; dx: number; dy: number } | null;
   /** Réglages du pinceau de forêt. */
@@ -253,7 +254,8 @@ export class Editor {
       ctx.save(); ctx.translate(X(map.at.x), Y(map.at.y)); ctx.rotate((p.north * Math.PI) / 180); ctx.scale(z, z); ctx.imageSmoothingEnabled = true;
       // Rectangle visible ramené dans le repère de la carte, tournée vers le nord.
       const a = (-p.north * Math.PI) / 180, cs = [[0, 0], [W, 0], [W, H], [0, H]].map(([sx, sy]) => { const x = (sx - X(map.at.x)) / z, y = (sy - Y(map.at.y)) / z; return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]; });
-      drawMap(ctx, map.geo, { x0: Math.min(...cs.map((c) => c[0])), x1: Math.max(...cs.map((c) => c[0])), y0: Math.min(...cs.map((c) => c[1])), y1: Math.max(...cs.map((c) => c[1])) }, z);
+      const seen = { x0: Math.min(...cs.map((c) => c[0])), x1: Math.max(...cs.map((c) => c[0])), y0: Math.min(...cs.map((c) => c[1])), y1: Math.max(...cs.map((c) => c[1])) };
+      drawMap(ctx, map.geo, seen, z); if (map.contours) drawContours(ctx, map.geo, seen, z);
       ctx.restore();
     }
     if (outer) { ctx.globalAlpha = map ? 0.6 : 0.75; ctx.imageSmoothingEnabled = true; ctx.drawImage(outer.canvas, X(outer.field.x0), Y(outer.field.y0), outer.field.nx * outer.field.res * z, outer.field.ny * outer.field.res * z); ctx.globalAlpha = 1; }
