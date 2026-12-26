@@ -29,6 +29,7 @@ Vite, strict TypeScript with no framework, three.js, three-mesh-bvh, pdfjs-dist,
 | `src/sun.ts` | Sun position (NOAA), time zone, sunrise and sunset, outdoor illuminance (IES) |
 | `src/sim.ts` | Drawn house: rooms, sun indoors and outdoors, hours, lux |
 | `src/modelsim.ts` | Imported model: ray casting, level detection, same maps |
+| `src/roof.ts` | Drawn roofs: shape, and whether a ray hits them |
 | `src/zones.ts` | Rooms drawn on an imported model: outline geometry and snapping |
 | `src/near.ts` | Surroundings: buildings, terrain, painted trees, and their shadows (`Around`) |
 | `src/osm.ts` | Mercator projection and map tiles |
@@ -68,6 +69,7 @@ Anything displayed that depends on the date must go through both `live()` and `h
 - **Areas of a model.** Only areas under a roof are counted, without wall thickness or eaves.
 - **Rooms on a model.** `p.zones` stores hand-drawn outlines, because walls in an arbitrary model are too irregular to detect rooms reliably. Wall thickness is already left out of the floor map, so an outline may run along the middle of a wall. Each outline carries the file name, unit and vertical axis, since the model itself is not saved.
 - **Sun in a drawn room.** It is looked for through the whole volume, up to 1.7 m, and counts from 1% of the points. On the floor alone, low winter sun would be missed. On the example house, hours agree with the 2D engine to within about 20 minutes for the living room, and up to 1 h 40 less for the bedroom, where the sun grazes the window.
+- **Drawn roofs.** Each `p.roofs` entry is a rectangle with a shape, heights above the floor and eaves. It becomes a convex solid, so shade is an exact and fast test, and an L-shaped house is simply two overlapping roofs. The slope and eaves start from the outer face of the walls, otherwise the walls would poke through. The roof never goes below the ceiling, because rooms have a flat one. Indoors, it only counts once the ray has left the house. Without a drawn roof, the house keeps its flat top 0.2 m above the walls.
 - **Playing dates.** `hold` says what stays fixed when the date changes: `clock` keeps the time, `sun` keeps the relative place between sunrise, solar noon and sunset. Clicking above the slider picks the first, below it the second. `sun` is the default, because a fixed time can fall at night in winter.
 - **North from an arrow.** The user picks a known bearing, then draws it on the plan; `northFrom` works out `north`. It is rounded to a degree, like the compass, and is not part of the drawing's undo history. The option is hidden with an imported model, which has no plan to draw on.
 - **Altitude.** Its effect on the strength of the sun was considered, then dropped at the user's request. Do not add it unless asked again.

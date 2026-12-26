@@ -7,6 +7,8 @@ import { ModelSim, isGlass } from './modelsim';
 import type { Sun } from './sun';
 import { L, Notice, compass } from './i18n';
 import { LAND_N, REACH, type Solid } from './near';
+import { roofSolid, wallTop } from './roof';
+import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 
 export type UpAxis = 'y' | 'z';
 
@@ -26,7 +28,7 @@ export class View3D {
   private mapMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
   private land: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
   private near: THREE.Group | null = null; private trees: THREE.Group | null = null;
-  private pending = false; private roof: THREE.Mesh | null = null; private roofOn = false;
+  private pending = false; private roof: THREE.MeshStandardMaterial[] = []; private roofOn = false;
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -172,7 +174,7 @@ export class View3D {
   /** Montre ou retire le plafond de la maison tracée ; il porte son ombre dans les deux cas. */
   showRoof(on: boolean) {
     this.roofOn = on;
-    if (this.roof) { const m = this.roof.material as THREE.MeshStandardMaterial; m.colorWrite = m.depthWrite = on; }
+    for (const m of this.roof) m.colorWrite = m.depthWrite = on;
     this.render();
   }
   /** Tourne la caméra avec les points cardinaux : à l'écran, c'est la maison qui pivote. */
@@ -181,7 +183,10 @@ export class View3D {
   focus(y: number) { const d = y - this.ctl.target.y; this.ctl.target.y += d; this.cam.position.y += d; this.ctl.update(); this.render(); }
 
   build(p: Project, s: Scene | null) {
-    clear(this.house); this.roof = null;
+    clear(this.house); this.roof = [];
+    // Le plafond et le toit portent leur ombre même sans être dessinés, pour garder la vue plongeante.
+    const lid = (color: string) => { const m = new THREE.MeshStandardMaterial({ color, roughness: 1, colorWrite: this.roofOn, depthWrite: this.roofOn, side: THREE.DoubleSide }); this.roof.push(m); return m; };
+    const roofs = p.roofs.map((r) => roofSolid(r, p)), upper = lid('#f5f3ee');
     const wallMat = new THREE.MeshStandardMaterial({ color: '#f5f3ee', roughness: 0.95 }), obst = new THREE.MeshStandardMaterial({ color: '#a4adb9', roughness: 1 });
     const glass = new THREE.MeshStandardMaterial({ color: '#8fd0f2', transparent: true, opacity: 0.28, roughness: 0.1, depthWrite: false });
     const H = p.ceiling;
@@ -195,6 +200,7 @@ export class View3D {
       const len = wallLength(w), th = wallThickness(p, w); if (len < 0.05) continue;
       if (w.kind === 'obstacle') { add(w, 0, len, -p.elevation, (w.height ?? 6) - p.elevation, th, obst); continue; }
       // Les murs débordent d'une demi-épaisseur pour fermer les angles.
+      const top = wallTop(p, w, roofs); if (top > H + 0.01) add(w, -th / 2, len + th / 2, H, top, th, upper);
       const ops = p.openings.filter((o) => o.wall === w.id).sort((a, b) => a.pos - b.pos);
       let at = -th / 2;
       for (const o of ops) {
@@ -223,12 +229,12 @@ export class View3D {
       if (s.rooms.length) {
         const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.computeVertexNormals();
         const floor = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#d9cdb9', roughness: 1 })); floor.receiveShadow = true;
-        // Le plafond porte son ombre sans être dessiné, pour garder la vue plongeante.
-        const roof = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#b9c1cd', roughness: 1, colorWrite: this.roofOn, depthWrite: this.roofOn, side: THREE.DoubleSide })); roof.position.y = H + 0.02; roof.castShadow = true;
-        this.roof = roof; this.house.add(floor, roof);
+        const roof = new THREE.Mesh(geo, lid('#b9c1cd')); /* Sous un toit, le plafond ne doit pas dépasser des versants. */ roof.position.y = H + (roofs.length ? -0.02 : 0.02); roof.castShadow = true;
+        this.house.add(floor, roof);
       }
     }
-    if (!this.raw) { this.box.makeEmpty(); for (const w of p.walls) if (w.kind !== 'obstacle') { this.box.expandByPoint(new THREE.Vector3(w.ax, 0, w.ay)); this.box.expandByPoint(new THREE.Vector3(w.bx, H, w.by)); } if (this.box.isEmpty()) this.box.set(new THREE.Vector3(0, 0, 0), new THREE.Vector3(10, 2.5, 8)); }
+    for (const r of roofs) { const m = new THREE.Mesh(new ConvexGeometry(r.pts.map((q) => new THREE.Vector3(q.x, q.z + 0.04, q.y))), lid('#b5654a')); /* Quatre centimètres de couverture, au-dessus du haut des murs. */ m.castShadow = m.receiveShadow = true; this.house.add(m); }
+    if (!this.raw) { this.box.makeEmpty(); for (const w of p.walls) if (w.kind !== 'obstacle') { this.box.expandByPoint(new THREE.Vector3(w.ax, 0, w.ay)); this.box.expandByPoint(new THREE.Vector3(w.bx, H, w.by)); } for (const r of roofs) for (const q of r.pts) this.box.expandByPoint(new THREE.Vector3(q.x, q.z, q.y)); if (this.box.isEmpty()) this.box.set(new THREE.Vector3(0, 0, 0), new THREE.Vector3(10, 2.5, 8)); }
     this.level = -Math.max(0.03, p.elevation); this.settle();
     this.render();
   }

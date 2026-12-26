@@ -1,4 +1,5 @@
-import { type Opening, type Project, type Zone, emptyProject, parseProject, sampleProject, uid, wallLength } from './model';
+import { roofHeights, roofSolid } from './roof';
+import { type Opening, type Project, ROOF_SHAPES, type Zone, emptyProject, parseProject, sampleProject, uid, wallLength } from './model';
 import { type DayMaps, type Field, PERIODS, type Room, type Scene, type Span, MARGIN, buildScene, hoursField, instantField, northFrom, labelAt, luxField, outdoorHours, outdoorInstant, outdoorLight, outdoorSpans, pointSpans, roomSpans, skyField, spanHours } from './sim';
 import { type DaySun, type Sun, dayPosition, daySun, isDst, minuteAt, timezone } from './sun';
 import { Editor, type Selection, type Tool, fmt, isField } from './editor';
@@ -84,6 +85,7 @@ const editor = new Editor($<HTMLCanvasElement>('#plan'), {
     p.plan.scale *= k; p.plan.x = a.x + (p.plan.x - a.x) * k; p.plan.y = a.y + (p.plan.y - a.y) * k;
     for (const w of p.walls) { w.ax = a.x + (w.ax - a.x) * k; w.bx = a.x + (w.bx - a.x) * k; w.ay = a.y + (w.ay - a.y) * k; w.by = a.y + (w.by - a.y) * k; }
     for (const o of p.openings) { o.pos *= k; o.width *= k; }
+    for (const r of p.roofs) { r.x = a.x + (r.x - a.x) * k; r.y = a.y + (r.y - a.y) * k; r.length *= k; r.width *= k; }
     for (const g of p.forest) { g.x = a.x + (g.x - a.x) * k; g.y = a.y + (g.y - a.y) * k; g.r *= k; }
     if (p.anchor) p.anchor = { x: a.x + (p.anchor.x - a.x) * k, y: a.y + (p.anchor.y - a.y) * k };
     for (const n of p.names) { n.x = a.x + (n.x - a.x) * k; n.y = a.y + (n.y - a.y) * k; }
@@ -114,7 +116,7 @@ function doUndo() {
   const s = undo.pop(); if (!s) return;
   const q = JSON.parse(s) as Project, src = p.plan?.src;
   // Les réglages de lieu et d'heure ne font pas partie de l'historique du dessin.
-  p.walls = q.walls; p.openings = q.openings; p.names = q.names; p.forest = q.forest; p.zones = q.zones;
+  p.walls = q.walls; p.openings = q.openings; p.names = q.names; p.roofs = q.roofs; p.forest = q.forest; p.zones = q.zones;
   if (q.plan && src && p.plan) p.plan = { ...q.plan, src, opacity: p.plan.opacity };
   $<HTMLButtonElement>('#undo').disabled = !undo.length;
   editor.select(null); geometry(true);
@@ -369,6 +371,20 @@ function props(s: Selection = editor.sel) {
       ${w.kind === 'obstacle' ? `<div class="grid2">${field('h', L('Hauteur (m)', 'Height (m)'), w.height ?? 6, 0.1, 300, 0.5)}</div><p class="note">${L('Immeuble voisin, haie, mur : tout ce qui fait de l\'ombre. Hauteur mesurée depuis la rue.', 'Nearby building, hedge, wall: anything that casts a shadow. Height is measured from the street.')}</p>` : L('<p class="note">Tirez une extrémité pour déplacer le mur.</p>', '<p class="note">Drag either end to move the wall.</p>')}
       <button class="small danger" id="pp-del">${L('Supprimer', 'Delete')}</button>`;
     if (w.kind === 'obstacle') bind('h', (v) => (w.height = v));
+  } else if (s.type === 'roof') {
+    const r = p.roofs.find((v) => v.id === s.id); if (!r) return;
+    const { low, high } = roofHeights(r, p.ceiling), flat = r.shape === 'flat', solid = roofSolid(r, p), slope = Math.round((Math.atan((solid.top - solid.base) / (r.shape === 'shed' ? 2 * solid.hw : solid.hw)) * 180) / Math.PI);
+    const names = { gable: L('Deux pans', 'Gable'), hip: L('Quatre pans', 'Hip'), shed: L('Un pan', 'Single slope'), flat: L('Plat', 'Flat') };
+    el.innerHTML = `<h2>${L('Toit', 'Roof')}${flat ? '' : L(`, pente de ${slope}°`, `, ${slope}° slope`)}</h2>
+      <label class="full">${L('Forme', 'Shape')}<select id="pp-shape">${ROOF_SHAPES.map((k) => `<option value="${k}" ${k === r.shape ? 'selected' : ''}>${names[k]}</option>`).join('')}</select></label>
+      <div class="grid2">${field('high', L('Haut du toit (m)', 'Top of roof (m)'), high, Math.round((low + 0.1) * 100) / 100, 120, 0.1)}${field('low', L('Bas du toit (m)', 'Bottom of roof (m)'), low, p.ceiling, 100, 0.1)}${field('eave', L('Débord (m)', 'Eaves (m)'), r.eave, 0, 3)}${field('len', L('Longueur (m)', 'Length (m)'), r.length, 0.5, 200)}${field('wid', L('Largeur (m)', 'Width (m)'), r.width, 0.5, 200)}</div>
+      <p class="note">${L('Hauteurs au-dessus du plancher. Le bas se mesure au droit des murs. Tirez un angle pour ajuster le toit.', 'Heights are above the floor. The bottom is measured in line with the walls. Drag a corner to adjust the roof.')}</p>
+      <div class="row">${flat ? '' : `<button class="small" id="pp-turn">${r.shape === 'shed' ? L('Changer le sens de la pente', 'Change the slope direction') : L('Tourner le faîtage', 'Turn the ridge')}</button>`}<button class="small danger" id="pp-del">${L('Supprimer', 'Delete')}</button></div>`;
+    const act = (f: () => void) => { snapshot(); f(); p.sample = false; geometry(true); props(); };
+    bind('high', (v) => { r.low = low; r.high = v; }); bind('low', (v) => { r.high = Math.max(v + 0.1, v + high - low); r.low = v; }); bind('eave', (v) => (r.eave = v)); bind('len', (v) => (r.length = v)); bind('wid', (v) => (r.width = v));
+    $('#pp-shape').addEventListener('change', (e) => act(() => (r.shape = (e.target as HTMLSelectElement).value as typeof r.shape)));
+    // Un quart de tour : longueur et largeur s'échangent, l'emprise ne bouge pas.
+    document.getElementById('pp-turn')?.addEventListener('click', () => act(() => { [r.length, r.width] = [r.width, r.length]; r.angle = (r.angle + 90) % 360; }));
   } else {
     const o = p.openings.find((v) => v.id === s.id); if (!o) return;
     const w = p.walls.find((v) => v.id === o.wall)!, win = o.type === 'window';
@@ -397,6 +413,7 @@ function hint(t: Tool = editor.tool) {
     wall: chain, partition: chain, window: L('Cliquez sur un mur pour y poser une fenêtre.', 'Click a wall to add a window.'), door: L('Cliquez sur un mur pour y poser une porte.', 'Click a wall to add a door.'),
     obstacle: L('Cliquez deux points pour tracer ce qui fait de l\'ombre dehors : immeuble, haie, mur.', 'Click two points to draw something that casts a shadow outdoors: building, hedge, wall.'),
     forest: '',
+    roof: L('Cliquez deux angles de la maison le long d\'un mur, puis le côté opposé. Pour une maison en L, tracez deux toits.', 'Click two corners of the house along one wall, then the opposite side. For an L-shaped house, draw two roofs.'),
     aim: L(`Tracez sur le plan une flèche qui pointe vers : ${aimName()}.`, `Draw an arrow on the plan that points to: ${aimName()}.`),
     map: L('Glissez la carte pour amener votre maison sous le plan. Molette pour zoomer, « Tourner la maison » pour aligner.', 'Drag the map to bring your house under the plan. Scroll to zoom, “Turn the house” to align.'),
     scale: L('Cliquez deux points dont vous connaissez la distance réelle, par exemple les deux bouts d\'une cote.', 'Click two points whose real distance you know, such as both ends of a dimension line.'),
@@ -558,7 +575,7 @@ function levelBar() {
   const el = $('#levels'); el.hidden = tab !== '3d';
   const b = (id: string, t: string, on: boolean) => `<button data-level="${id}" aria-pressed="${on}">${t}</button>`;
   el.innerHTML = model ? (model.levels.length ? b('all', L('Avec le toit', 'With roof'), model.level === null) + model.levels.map((_, i) => b(String(i), model!.levels.length > 1 ? `${L('Niveau', 'Level')} ${i + 1}` : L('Sans plafond', 'No ceiling'), model!.level === i)).join('') : '')
-    : scene?.rooms.length ? b('on', L('Avec plafond', 'With ceiling'), roofOn) + b('off', L('Sans plafond', 'No ceiling'), !roofOn) : '';
+    : scene?.rooms.length ? b('on', p.roofs.length ? L('Avec le toit', 'With roof') : L('Avec plafond', 'With ceiling'), roofOn) + b('off', L('Sans plafond', 'No ceiling'), !roofOn) : '';
 }
 function setLevel(i: number | null) {
   if (!model || !view) return;
@@ -719,8 +736,8 @@ async function readPlan(f: File): Promise<{ src: string; w: number; h: number }>
 }
 onFile('f-plan', async (f) => {
   const im = await readPlan(f);
-  if (p.sample) { p.north = 0; p.walls = []; p.openings = []; p.names = []; p.forest = []; p.sample = false; p.anchor = null; undo.length = 0; $<HTMLButtonElement>('#undo').disabled = true; }
-  else if (p.walls.length && (await ask({ title: L('Un dessin existe déjà', 'There is already a drawing'), text: L('Voulez-vous repartir de zéro sur ce nouveau plan, ou garder les murs déjà tracés ?', 'Do you want to start over on this new plan, or keep the walls already drawn?'), ok: L('Repartir de zéro', 'Start over'), no: L('Garder les murs', 'Keep the walls') })) !== null) { snapshot(); p.walls = []; p.openings = []; p.names = []; p.forest = []; p.north = 0; p.anchor = null; }
+  if (p.sample) { p.north = 0; p.walls = []; p.openings = []; p.names = []; p.roofs = []; p.forest = []; p.sample = false; p.anchor = null; undo.length = 0; $<HTMLButtonElement>('#undo').disabled = true; }
+  else if (p.walls.length && (await ask({ title: L('Un dessin existe déjà', 'There is already a drawing'), text: L('Voulez-vous repartir de zéro sur ce nouveau plan, ou garder les murs déjà tracés ?', 'Do you want to start over on this new plan, or keep the walls already drawn?'), ok: L('Repartir de zéro', 'Start over'), no: L('Garder les murs', 'Keep the walls') })) !== null) { snapshot(); p.walls = []; p.openings = []; p.names = []; p.roofs = []; p.forest = []; p.north = 0; p.anchor = null; }
   dropModel();
   // Échelle provisoire : plan supposé large de 12 m, en attendant les deux points de repère.
   p.plan = { ...im, scale: 12 / im.w, x: 0, y: 0, opacity: 0.6 };

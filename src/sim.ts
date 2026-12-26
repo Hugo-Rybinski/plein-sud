@@ -1,6 +1,7 @@
 import { type Opening, type Project, type Wall, wallLength, wallThickness } from './model';
 import { L } from './i18n';
 import type { Around } from './near';
+import { type RoofSolid, roofHit, roofRise, roofSolid, wallTop } from './roof';
 import { type DaySun, type Sun, outdoorLux } from './sun';
 
 /** Hauteur du plan de travail, usuelle pour mesurer l'éclairement d'une pièce. */
@@ -11,11 +12,13 @@ interface W { ax: number; ay: number; ux: number; uy: number; len: number; half:
 interface Glazing { op: Opening; area: number; nx: number; ny: number; pts: { x: number; y: number; z: number }[]; /** Part du ciel vue par la vitre (1 = demi-ciel complet). */ sky: number }
 export interface Room { id: number; name: string; area: number; cx: number; cy: number; windows: Glazing[]; samples: number[] }
 export interface Grid { res: number; nx: number; ny: number; x0: number; y0: number; /** >0 : pièce, 0 : dehors, -1 : mur. */ label: Int16Array }
-export interface Scene { grid: Grid; rooms: Room[]; H: number; north: number; reflect: number; walls: W[]; /** Hauteur du sol extérieur par rapport au plancher. */ ground: number; /** Voisins et relief, s'ils sont activés. */ around: Around | null; /** Cercle qui contient tout ce qui est dessiné, et son point le plus haut. */ bound: { x: number; y: number; r: number; top: number } }
+export interface Scene { grid: Grid; rooms: Room[]; H: number; north: number; reflect: number; walls: W[]; roofs: RoofSolid[]; /** Hauteur du sol extérieur par rapport au plancher. */ ground: number; /** Voisins et relief, s'ils sont activés. */ around: Around | null; /** Cercle qui contient tout ce qui est dessiné, et son point le plus haut. */ bound: { x: number; y: number; r: number; top: number } }
 
 const MAXG = 256;
 const gT = new Float64Array(MAXG), gIn = new Float64Array(MAXG), gOut = new Float64Array(MAXG), gLo = new Float64Array(MAXG), gHi = new Float64Array(MAXG), gTr = new Float64Array(MAXG), gTop = new Float64Array(MAXG);
 let gN = 0, gCap = 0;
+/** Départ et direction du dernier rayon relevé, distance de sortie de la maison, et toits à tester ensuite. */
+let gX = 0, gY = 0, gDx = 0, gDy = 0, gExit = 0, gRoofs: RoofSolid[] = [];
 
 /** Nord du plan, en degrés, sachant qu'une flèche (dx, dy) du plan pointe vers l'azimut `bearing`, en degrés. */
 export const northFrom = (dx: number, dy: number, bearing: number) => ((((Math.atan2(dx, -dy) * 180) / Math.PI - bearing) % 360) + 360) % 360;
@@ -78,17 +81,18 @@ export function buildScene(p: Project, around: Around | null = null): Scene | nu
   }
   for (const r of rooms) r.name = p.names.find((n) => labelAt(grid, n.x, n.y) === r.id)?.name ?? `${L('Pièce', 'Room')} ${r.id}`;
 
+  const roofs = p.roofs.map((r) => roofSolid(r, p));
   const walls: W[] = p.walls.filter((w) => wallLength(w) > 0.05).map((w) => {
     const len = wallLength(w);
     return {
       ax: w.ax, ay: w.ay, ux: (w.bx - w.ax) / len, uy: (w.by - w.ay) / len, len, half: wallThickness(p, w) / 2, wall: w,
-      top: w.kind === 'obstacle' ? (w.height ?? 6) - p.elevation : p.ceiling,
+      top: w.kind === 'obstacle' ? (w.height ?? 6) - p.elevation : wallTop(p, w, roofs),
       ops: p.openings.filter((o) => o.wall === w.id && o.trans > 0).map((o) => ({ a: o.pos - o.width / 2, b: o.pos + o.width / 2, lo: o.sill, hi: Math.min(p.ceiling, o.sill + o.height), tr: o.trans, over: o.overhang, side: 0 })),
     };
   });
-  const scene: Scene = { grid, rooms, H: p.ceiling, north: p.north, reflect: p.reflect, walls, ground: -p.elevation, around, bound: { x: 0, y: 0, r: 0, top: 0 } };
-  const bx = walls.flatMap((w) => [w.ax, w.ax + w.ux * w.len]), by = walls.flatMap((w) => [w.ay, w.ay + w.uy * w.len]), b = scene.bound;
-  b.x = (Math.min(...bx) + Math.max(...bx)) / 2; b.y = (Math.min(...by) + Math.max(...by)) / 2; b.top = Math.max(...walls.map((w) => w.top)) + ROOF;
+  const scene: Scene = { grid, rooms, H: p.ceiling, north: p.north, reflect: p.reflect, walls, roofs, ground: -p.elevation, around, bound: { x: 0, y: 0, r: 0, top: 0 } };
+  const eaves = roofs.flatMap((r) => r.pts), bx = [...walls.flatMap((w) => [w.ax, w.ax + w.ux * w.len]), ...eaves.map((q) => q.x)], by = [...walls.flatMap((w) => [w.ay, w.ay + w.uy * w.len]), ...eaves.map((q) => q.y)], b = scene.bound;
+  b.x = (Math.min(...bx) + Math.max(...bx)) / 2; b.y = (Math.min(...by) + Math.max(...by)) / 2; b.top = Math.max(...walls.map((w) => w.top + ROOF), ...roofs.map((r) => r.top));
   b.r = Math.max(...bx.map((x, i) => Math.hypot(x - b.x, by[i] - b.y))) + 1 + Math.max(0, ...walls.flatMap((w) => w.ops.map((o) => o.over)));
   for (const w of walls) for (const o of w.ops) {
     if (!o.over) continue;
@@ -133,7 +137,7 @@ export function labelAt(g: Grid, x: number, y: number): number {
 
 /** Relève tous les murs croisés par un rayon horizontal ; la hauteur du soleil est testée ensuite par pass(). */
 function gather(s: Scene, x: number, y: number, dx: number, dy: number, h: number) {
-  gN = 0;
+  gN = 0; gX = x; gY = y; gDx = dx; gDy = dy; gRoofs = s.roofs;
   for (const w of s.walls) {
     const den = -dx * w.uy + dy * w.ux;
     if (Math.abs(den) < 1e-6) continue;
@@ -160,7 +164,7 @@ function gather(s: Scene, x: number, y: number, dx: number, dy: number, h: numbe
       const t = gT[k] + (next - gT[k]) * f, l = labelAt(s.grid, x + dx * t, y + dy * t);
       if (l !== -1) { out = l === 0; break; }
     }
-    if (out) { gCap = (s.H - h) / gT[k]; break; }
+    if (out) { gCap = (s.H - h) / gT[k]; gExit = 2 * gT[k] - gIn[k]; break; }
   }
 }
 
@@ -172,6 +176,8 @@ function pass(h: number, tan: number): number {
     if (!gTr[k] || h + gIn[k] * tan < gLo[k] || h + gOut[k] * tan > gHi[k]) return 0;
     tr *= gTr[k];
   }
+  // Dehors, le rayon peut encore buter sur un débord ou sur un autre toit.
+  for (const r of gRoofs) if (roofHit(r, gX, gY, h, gDx, gDy, tan, gExit)) return 0;
   return tr;
 }
 
@@ -364,7 +370,7 @@ export function sunOutside(s: Scene, x: number, y: number, sun: Sun, z = groundA
   // Loin de la maison, la plupart des rayons passent à côté ou au-dessus : inutile d'examiner chaque mur.
   const b = s.bound, u = b.x - x, v = b.y - y, t = u * dx + v * dy;
   if (t < -b.r || Math.abs(u * dy - v * dx) > b.r || (t - b.r) * tan > b.top - z) return true;
-  return tan > skyline(s, x, y, dx, dy, z) && !underOverhang(s, x, y, dx, dy, tan, z);
+  return tan > skyline(s, x, y, dx, dy, z) && !underOverhang(s, x, y, dx, dy, tan, z) && !s.roofs.some((r) => roofHit(r, x, y, z, dx, dy, tan));
 }
 
 const outBases = new WeakMap<Scene, Field>(), outSkies = new WeakMap<Scene, Field>();
@@ -398,7 +404,7 @@ export function outdoorLight(s: Scene, sun: Sun, sky: Project['sky']): Field {
     k = outBase(s);
     const N = 32, dirs = Array.from({ length: N }, (_, a) => [Math.sin((a / N) * 2 * Math.PI), Math.cos((a / N) * 2 * Math.PI)]);
     // Ciel uniforme : au-dessus d'un masque de hauteur a, le sol reçoit cos²(a) de la lumière du ciel.
-    for (let c = 0; c < k.data.length; c++) if (k.mask[c]) { const [x, y] = cellAt(k, c); let v = 0; for (const [dx, dy] of dirs) v += 1 / (1 + Math.max(skyline(s, x, y, dx, dy, k.h?.[c] ?? s.ground), s.around ? s.around.riseGround(x, y, dx, dy) : 0) ** 2); k.data[c] = v / N; }
+    for (let c = 0; c < k.data.length; c++) if (k.mask[c]) { const [x, y] = cellAt(k, c); let v = 0; for (const [dx, dy] of dirs) v += 1 / (1 + Math.max(skyline(s, x, y, dx, dy, k.h?.[c] ?? s.ground), ...s.roofs.map((r) => roofRise(r, x, y, k!.h?.[c] ?? s.ground, dx, dy)), s.around ? s.around.riseGround(x, y, dx, dy) : 0) ** 2); k.data[c] = v / N; }
     outSkies.set(s, k);
   }
   return lightOn(outdoorInstant(s, sun), k, sun, sky);

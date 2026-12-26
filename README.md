@@ -30,6 +30,8 @@ The site is fully static: no server, no database, no access key.
 3. Choose the date and time, or run through them with **Play**. Clicking above the day slider keeps the clock time fixed when the date changes; clicking below ties it to the sun, between sunrise, solar noon and sunset.
 4. Choose what to show on the floor: patches of **Sun** at the chosen time, **Hours** of sun during the day, the sunniest **Times** of day, or **Light** in lux.
 
+**Roof** adds a roof over a drawn house: click two corners along one wall, then the opposite side. Then set its shape (gable, hip, single slope or flat), its top and bottom heights and its eaves. An L-shaped house takes two roofs, which merge where they cross. The roof lengthens the shadow outdoors, its eaves shade the windows, and it shows in 3D under **With roof**.
+
 On an imported 3D model, **Draw a room** outlines your own rooms. Pick a level, click the corners on the walls, then close the outline by clicking the first corner or pressing Enter. Each room gets its own hours of sun, floor figures and chart of the year, whatever level is shown. Clicking a room in the results takes you to its level.
 
 **FR / EN**, at the top right, switches language. The first visit follows the browser's language, and the choice is then remembered.
@@ -71,7 +73,7 @@ Everything is computed in the browser; plans and models are never sent anywhere.
 
 ## Limits
 
-- A drawn house has a single level and a flat roof; 3D models can have several levels.
+- A drawn house has a single level; 3D models can have several. A drawn roof is always rectangular, cannot come below the ceiling and has no roof windows.
 - The ground is flat unless **3D terrain** is on. The house then stands on a level terrace that blends into the slope, since its exact height on the land is unknown. Sunlight in lux is still that of level ground.
 - Elevations are precise to a metre or so where a country publishes detailed surveys (most of Europe, the United States, Japan…). Elsewhere there is one point every 30 m, and only the general slope shows.
 - Many buildings have no height in OpenStreetMap. They get the median height of known neighbours, or 6 m.

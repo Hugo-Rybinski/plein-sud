@@ -40,7 +40,7 @@ If the plan has no dimensions, no scale bar and no room areas, ask for one real 
   "elevation": 0,                  height of this floor above the street
   "reflect": 0.5,                  wall colour: 0.3 dark, 0.5 medium, 0.65 light
   "sky": "clear",                  "clear", "partly" or "overcast"
-  "walls": [], "openings": [], "names": [], "plan": null
+  "walls": [], "openings": [], "roofs": [], "names": [], "plan": null
 }
 ```
 
@@ -88,6 +88,20 @@ Rooms are not listed: the site finds every area enclosed by walls. Two spaces wi
 | Solid front door | `door` | 0 | 2.05 | 0 |
 
 These are defaults: a size written on the plan always wins. For `trans`, use 0.8 for single glazing, 0.55 for triple glazing and 0.25 for frosted glass.
+
+### `roofs`
+
+Leave this list empty unless a section, an elevation or the user gives the shape of the roof.
+
+```json
+{ "id": "main", "shape": "gable", "x": 4.45, "y": 3.15, "angle": 0, "length": 8.9, "width": 6.3, "eave": 0.4, "low": 2.5, "high": 4.7 }
+```
+
+- `shape`: `"gable"` (two slopes), `"hip"` (four slopes), `"shed"` (one slope) or `"flat"`.
+- `(x, y)` is the centre of the roof. `length` and `width` follow the centre lines of the outer walls; `eave` is how far the roof then sticks out on each side.
+- `angle`: direction of `length` on the plan, in degrees clockwise from the right: `0` for a ridge running left to right, `90` for top to bottom. The ridge always follows `length`. A `"shed"` roof rises across its `width`: downwards on the plan at angle `0`, upwards at `180`, to the left at `90`, to the right at `270`.
+- `low` and `high`: height of the roof above the floor, at the outer walls and at its highest point. `low` cannot be under `ceiling`.
+- Cover an L-shaped house with two overlapping roofs.
 
 ### `names`
 

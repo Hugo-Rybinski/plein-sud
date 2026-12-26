@@ -19,6 +19,17 @@ export interface Opening {
 }
 /** Bouquet d'arbres posé par le pinceau : un disque de feuillage de rayon r, haut de h mètres au-dessus du sol. */
 export interface Grove { x: number; y: number; r: number; h: number }
+export const ROOF_SHAPES = ['gable', 'hip', 'shed', 'flat'] as const;
+/** Toit rectangulaire. Le faîtage suit la longueur ; un toit à un pan monte dans le sens de la largeur. */
+export interface Roof {
+  id: string; shape: (typeof ROOF_SHAPES)[number];
+  /** Centre, et angle horaire de la longueur sur le plan, en degrés. */
+  x: number; y: number; angle: number;
+  /** Dimensions à l'aplomb des murs ; `eave` déborde ensuite de chaque côté. */
+  length: number; width: number; eave: number;
+  /** Hauteurs au-dessus du plancher, à l'aplomb des murs et au sommet. */
+  low: number; high: number;
+}
 /** Pièce tracée sur un modèle importé. Le modèle n'est pas gardé : son nom de fichier et ses réglages permettent de retrouver ses pièces. */
 export interface Zone { id: string; name: string; model: string; unit: number; up: 'y' | 'z'; floor: number; pts: { x: number; y: number }[] }
 export interface PlanImage { src: string; w: number; h: number; scale: number; x: number; y: number; opacity: number }
@@ -33,7 +44,7 @@ export interface Project {
   north: number;
   ceiling: number; thickness: number; elevation: number;
   reflect: number; sky: Sky;
-  walls: Wall[]; openings: Opening[]; forest: Grove[]; zones: Zone[];
+  walls: Wall[]; openings: Opening[]; roofs: Roof[]; forest: Grove[]; zones: Zone[];
   names: { x: number; y: number; name: string }[];
   plan: PlanImage | null;
   /** Point du plan qui correspond aux coordonnées GPS ; au milieu de la maison tant qu'il n'est pas fixé. */
@@ -51,7 +62,7 @@ export function emptyProject(): Project {
   return {
     sample: false, lat: 48.8566, lon: 2.3522, date: iso, minutes: 12 * 60, hold: 'sun', north: 0,
     ceiling: 2.5, thickness: 0.3, elevation: 0, reflect: 0.5, sky: 'clear',
-    walls: [], openings: [], forest: [], zones: [], names: [], plan: null, anchor: null,
+    walls: [], openings: [], roofs: [], forest: [], zones: [], names: [], plan: null, anchor: null,
   };
 }
 
@@ -117,6 +128,10 @@ export function parseProject(raw: unknown): Project {
     ceiling: num(r.ceiling, 2.5, 1.5, 20), thickness: num(r.thickness, 0.3, 0.05, 1.5), elevation: num(r.elevation, 0, 0, 300),
     reflect: num(r.reflect, 0.5, 0.1, 0.8), sky: (['clear', 'partly', 'overcast'] as const).find((k) => k === r.sky) ?? 'clear',
     walls, openings,
+    roofs: (Array.isArray(r.roofs) ? r.roofs : []).slice(0, 100).map((q): Roof => ({
+      id: String(q?.id ?? uid()), shape: ROOF_SHAPES.find((k) => k === q?.shape) ?? 'gable', x: xy(q?.x), y: xy(q?.y), angle: num(q?.angle, 0, -360, 360),
+      length: num(q?.length, 8, 0.5, 200), width: num(q?.width, 6, 0.5, 200), eave: num(q?.eave, 0.4, 0, 3), low: num(q?.low, 2.5, 0, 100), high: num(q?.high, 4.5, 0, 120),
+    })),
     forest: (Array.isArray(r.forest) ? r.forest : []).slice(0, 5000).map((g) => ({ x: xy(g?.x), y: xy(g?.y), r: num(g?.r, 3, 0.5, 30), h: num(g?.h, 12, 0.5, 100) })),
     zones: (Array.isArray(r.zones) ? r.zones : []).slice(0, 500).map((z): Zone => ({
       id: uid(), name: String(z?.name ?? '').slice(0, 60), model: String(z?.model ?? ''), unit: num(z?.unit, 1, 1e-6, 1e3), up: z?.up === 'z' ? 'z' : 'y', floor: num(z?.floor, 0, -1e3, 1e3),

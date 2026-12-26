@@ -1,13 +1,14 @@
-import { type Opening, type Project, type Wall, uid, wallLength, wallThickness } from './model';
+import { type Opening, type Project, type Roof, type Wall, uid, wallLength, wallThickness } from './model';
 import { type Field, type Scene, planDir } from './sim';
 import type { Sun } from './sun';
 import { L, compass, locale } from './i18n';
 import { type Geo, drawMap } from './osm';
 import { drawContours } from './terrain';
 import type { Solid } from './near';
+import { roofHeights, roofPoint, roofSolid } from './roof';
 
-export type Tool = 'select' | 'wall' | 'partition' | 'window' | 'door' | 'obstacle' | 'scale' | 'map' | 'forest' | 'aim';
-export type Selection = { type: 'wall' | 'opening'; id: string } | null;
+export type Tool = 'select' | 'wall' | 'partition' | 'window' | 'door' | 'obstacle' | 'scale' | 'map' | 'forest' | 'aim' | 'roof';
+export type Selection = { type: 'wall' | 'opening' | 'roof'; id: string } | null;
 type P = { x: number; y: number };
 
 export interface EditorHost {
@@ -36,15 +37,17 @@ export interface EditorHost {
   probeAt: (x: number, y: number) => string | null;
 }
 
-const INK = '#22304a', BLUE = '#2f6fde', GLASS = '#5fb4e6';
+const INK = '#22304a', BLUE = '#2f6fde', GLASS = '#5fb4e6', TILE = '#a8482c';
 
 export class Editor {
   tool: Tool = 'select';
   sel: Selection = null;
   private ctx: CanvasRenderingContext2D;
   private zoom = 50; private ox = 0; private oy = 0;
+  /** Second angle d'un toit en cours de tracé. */
+  private side: P | null = null;
   private start: P | null = null; private hover: P | null = null; private snapped = false;
-  private drag: null | { kind: 'pan'; x: number; y: number; ox: number; oy: number } | { kind: 'end'; ends: { w: Wall; e: 'a' | 'b' }[]; began: boolean } | { kind: 'open'; o: Opening; began: boolean } | { kind: 'map'; last: P } | { kind: 'forest'; began: boolean; last: P } = null;
+  private drag: null | { kind: 'pan'; x: number; y: number; ox: number; oy: number } | { kind: 'end'; ends: { w: Wall; e: 'a' | 'b' }[]; began: boolean } | { kind: 'open'; o: Opening; began: boolean } | { kind: 'roof'; r: Roof; /** Angle opposé, qui reste fixe. */ far: P; began: boolean } | { kind: 'map'; last: P } | { kind: 'forest'; began: boolean; last: P } = null;
   private img = new Image(); private imgSrc = '';
   private space = false;
 
@@ -77,6 +80,7 @@ export class Editor {
     const p = this.host.project(), { id, type } = this.sel;
     this.host.begin();
     if (type === 'wall') { p.walls = p.walls.filter((w) => w.id !== id); p.openings = p.openings.filter((o) => o.wall !== id); }
+    else if (type === 'roof') p.roofs = p.roofs.filter((r) => r.id !== id);
     else p.openings = p.openings.filter((o) => o.id !== id);
     this.select(null); this.host.edited(true);
   }
@@ -169,7 +173,13 @@ export class Editor {
           return;
         }
       }
-      const h = this.wallAt(q, tol);
+      if (this.sel?.type === 'roof') {
+        const r = p.roofs.find((v) => v.id === this.sel!.id), c = r && corners(r), i = c ? c.findIndex((v) => Math.hypot(v.x - q.x, v.y - q.y) < tol * 1.3) : -1;
+        if (r && c && i >= 0) { this.drag = { kind: 'roof', r, far: c[(i + 2) % 4], began: false }; return; }
+      }
+      // Le toit suit souvent les murs : on le saisit par ses débords, son faîtage ou ses arêtes.
+      const h = this.wallAt(q, tol), roof = h ? null : p.roofs.find((r) => roofLines(r, p).some(([a, b]) => toSegment(q, a, b) < tol));
+      if (roof) { this.select({ type: 'roof', id: roof.id }); return; }
       if (!h) { this.select(null); this.pan(e); return; }
       const o = p.openings.find((v) => v.wall === h.w.id && Math.abs(v.pos - h.s) <= v.width / 2);
       if (o) { this.select({ type: 'opening', id: o.id }); this.drag = { kind: 'open', o, began: false }; } else this.select({ type: 'wall', id: h.w.id });
@@ -185,9 +195,15 @@ export class Editor {
       return;
     }
     const pt = this.snap(q, e.altKey || this.tool === 'scale' || this.tool === 'aim');
-    if (!this.start) { this.start = pt; this.hover = pt; this.draw(); return; }
+    if (!this.start) { this.start = pt; this.side = null; this.hover = pt; this.draw(); return; }
     const len = Math.hypot(pt.x - this.start.x, pt.y - this.start.y);
     if (len < 0.05) return;
+    if (this.tool === 'roof') {
+      if (!this.side) { this.side = pt; this.draw(); return; }
+      const r = this.rect(this.start, this.side, pt, p.ceiling); if (!r) return;
+      this.host.begin(); p.roofs.push(r); this.start = null; this.host.edited(true); this.setTool('select'); this.select({ type: 'roof', id: r.id });
+      return;
+    }
     if (this.tool === 'aim') { this.aim(pt); return; }
     if (this.tool === 'scale') { const a = this.start; this.start = null; this.host.scaled(len, a); return; }
     this.host.begin();
@@ -195,6 +211,13 @@ export class Editor {
     p.walls.push({ id: uid(), kind: this.tool, ax: this.start.x, ay: this.start.y, bx: pt.x, by: pt.y, ...(this.tool === 'obstacle' ? { height: 6 } : {}) });
     this.start = closing || this.tool === 'obstacle' ? null : pt;
     this.host.edited(true);
+  }
+  /** Toit posé sur le côté a-b et étendu jusqu'à c. Le faîtage suit le plus grand côté, avec une pente de 35°. */
+  private rect(a: P, b: P, c: P, ceiling: number): Roof | null {
+    const l = Math.hypot(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / l, uy = (b.y - a.y) / l, d = (c.y - a.y) * ux - (c.x - a.x) * uy, w = Math.abs(d);
+    if (l < 0.5 || w < 0.5) return null;
+    const deg = (Math.atan2(uy, ux) * 180) / Math.PI, long = l >= w, cm = (v: number) => Math.round(v * 100) / 100;
+    return { id: uid(), shape: 'gable', x: cm((a.x + b.x) / 2 - (uy * d) / 2), y: cm((a.y + b.y) / 2 + (ux * d) / 2), angle: Math.round((long ? deg : deg > 90 ? deg - 270 : deg + 90) * 100) / 100, length: cm(Math.max(l, w)), width: cm(Math.min(l, w)), eave: 0.4, low: ceiling, high: Math.round((ceiling + Math.min(l, w) * 0.35) * 10) / 10 };
   }
   private aim(to: P) { const a = this.start!; this.start = null; this.host.aimed(to.x - a.x, to.y - a.y); }
   /** Plante ou arrache sous le pinceau, depuis le dernier point pour ne pas laisser de trou. */
@@ -227,6 +250,10 @@ export class Editor {
     if (d) {
       if (!d.began) { this.host.begin(); d.began = true; }
       if (d.kind === 'end') { const s = this.snap(q, e.altKey, new Set(d.ends.map((v) => v.w)), null); for (const v of d.ends) if (v.e === 'a') { v.w.ax = s.x; v.w.ay = s.y; } else { v.w.bx = s.x; v.w.by = s.y; } }
+      else if (d.kind === 'roof') {
+        const s = this.snap(q, e.altKey, new Set(), null), a = (d.r.angle * Math.PI) / 180, X = s.x - d.far.x, Y = s.y - d.far.y, u = X * Math.cos(a) + Y * Math.sin(a), v = Y * Math.cos(a) - X * Math.sin(a);
+        if (Math.abs(u) >= 0.5 && Math.abs(v) >= 0.5) { d.r.length = Math.abs(u); d.r.width = Math.abs(v); const m = roofPoint({ ...d.r, x: d.far.x, y: d.far.y }, u / 2, v / 2); d.r.x = m.x; d.r.y = m.y; }
+      }
       else { const w = this.host.project().walls.find((v) => v.id === d.o.wall)!, l = wallLength(w); d.o.pos = this.place(w, ((q.x - w.ax) * (w.bx - w.ax) + (q.y - w.ay) * (w.by - w.ay)) / l, d.o.width); }
       this.host.edited(false);
       return;
@@ -307,6 +334,15 @@ export class Editor {
       ctx.beginPath(); ctx.moveTo(X(w.ax), Y(w.ay)); ctx.lineTo(X(w.bx), Y(w.by)); ctx.stroke(); ctx.setLineDash([]);
       if (w.kind === 'obstacle') this.label(`${fmt(w.height ?? 6, 1)} m ${L('de haut', 'high')}`, X((w.ax + w.bx) / 2), Y((w.ay + w.by) / 2) - 14, INK);
     }
+    for (const r of p.roofs) {
+      const sel = this.sel?.type === 'roof' && this.sel.id === r.id, color = sel ? BLUE : TILE, c = corners(r), low = c.reduce((a, b) => (b.y > a.y + 0.01 ? b : a)), side = c.filter((q) => q !== low).reduce((a, b) => (Math.abs(b.y - low.y) < Math.abs(a.y - low.y) ? b : a));
+      ctx.strokeStyle = color; ctx.lineWidth = sel ? 2.5 : 1.8;
+      roofLines(r, p).forEach(([a, b], i) => { ctx.setLineDash(i < 4 ? [9, 5] : []); ctx.beginPath(); ctx.moveTo(X(a.x), Y(a.y)); ctx.lineTo(X(b.x), Y(b.y)); ctx.stroke(); });
+      ctx.setLineDash([]);
+      if (r.shape === 'shed') { const a = roofPoint(r, 0, -r.width * 0.2), b = roofPoint(r, 0, r.width * 0.2); this.arrow(X(a.x), Y(a.y), X(b.x), Y(b.y), color, L('monte', 'up')); }
+      this.label(`${L('Toit', 'Roof')} ${fmt(roofHeights(r, p.ceiling).high, 1)} m`, X((low.x + side.x) / 2), Y((low.y + side.y) / 2) + r.eave * z + 15, color, 600);
+      if (sel) for (const q of c) this.dot(X(q.x), Y(q.y), 6);
+    }
     // Une étiquette par groupe d'arbres de même hauteur, sans surcharger le bois.
     const tags: P[] = [];
     for (const g of p.forest) if (!tags.some((t) => Math.hypot(t.x - g.x, t.y - g.y) * z < 130)) { tags.push(g); this.label(`${fmt(g.h, 1)} m`, X(g.x), Y(g.y), '#22492b'); }
@@ -331,7 +367,12 @@ export class Editor {
     else if (h && this.tool !== 'select' && this.tool !== 'map') {
       if (this.tool === 'window' || this.tool === 'door') { const hit = this.wallAt(h, 16 / z); if (hit && hit.w.kind !== 'obstacle') this.dot(X(hit.w.ax + ((hit.w.bx - hit.w.ax) * hit.s) / wallLength(hit.w)), Y(hit.w.ay + ((hit.w.by - hit.w.ay) * hit.s) / wallLength(hit.w)), 6); }
       else {
-        if (this.start && this.tool === 'aim') this.arrow(X(this.start.x), Y(this.start.y), X(h.x), Y(h.y));
+        if (this.start && this.tool === 'aim') this.arrow(X(this.start.x), Y(this.start.y), X(h.x), Y(h.y), '#b3261e', this.host.aimName());
+        else if (this.start && this.side && this.tool === 'roof') {
+          const r = this.rect(this.start, this.side, h, p.ceiling), c = r ? corners(r) : [this.start, this.side];
+          ctx.strokeStyle = TILE; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.beginPath(); c.forEach((q, i) => ctx[i ? 'lineTo' : 'moveTo'](X(q.x), Y(q.y))); ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
+          if (r) this.label(`${fmt(r.length, 2)} × ${fmt(r.width, 2)} m`, X(r.x), Y(r.y), TILE, 600);
+        }
         else if (this.start) {
           ctx.strokeStyle = BLUE; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo(X(this.start.x), Y(this.start.y)); ctx.lineTo(X(h.x), Y(h.y)); ctx.stroke(); ctx.setLineDash([]);
           this.dot(X(this.start.x), Y(this.start.y), 4);
@@ -342,12 +383,12 @@ export class Editor {
     }
   }
 
-  private arrow(x1: number, y1: number, x2: number, y2: number) {
+  private arrow(x1: number, y1: number, x2: number, y2: number, color: string, name: string) {
     const { ctx } = this, len = Math.hypot(x2 - x1, y2 - y1); if (len < 4) return;
     const ux = (x2 - x1) / len, uy = (y2 - y1) / len, k = Math.min(16, len * 0.6);
-    ctx.strokeStyle = ctx.fillStyle = '#b3261e'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2 - ux * k * 0.8, y2 - uy * k * 0.8); ctx.stroke();
+    ctx.strokeStyle = ctx.fillStyle = color; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2 - ux * k * 0.8, y2 - uy * k * 0.8); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(x2, y2); ctx.lineTo(x2 - ux * k - uy * k * 0.5, y2 - uy * k + ux * k * 0.5); ctx.lineTo(x2 - ux * k + uy * k * 0.5, y2 - uy * k - ux * k * 0.5); ctx.fill();
-    this.label(this.host.aimName(), x2 + ux * 24, y2 + uy * 18, '#b3261e', 700);
+    this.label(name, x2 + ux * 24, y2 + uy * 18, color, 700);
   }
   /** Quadrillage aligné sur le nord réel, un mètre par case, avec l'axe nord-sud au milieu. */
   private drawNorthGrid(X: (n: number) => number, Y: (n: number) => number, W: number, H: number) {
@@ -386,5 +427,15 @@ export class Editor {
     c.lineWidth = 4; c.lineJoin = 'round'; c.strokeStyle = 'rgba(255,255,255,.85)'; c.strokeText(t, x, y); c.fillStyle = color; c.fillText(t, x, y);
   }
 }
+/** Angles du toit à l'aplomb des murs. */
+const corners = (r: Roof): P[] => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => roofPoint(r, (u * r.length) / 2, (v * r.width) / 2));
+/** Traits du toit vu de dessus : quatre bords, puis faîtage et arêtes. */
+function roofLines(r: Roof, p: Project): [P, P][] {
+  const q = roofSolid(r, p).pts, out: [P, P][] = [0, 1, 2, 3].map((i) => [q[i], q[(i + 1) % 4]]), a = q[4], b = q[5] ?? a;
+  if (r.shape === 'gable' || r.shape === 'hip') out.push([a, b]);
+  if (r.shape === 'hip') out.push([q[0], a], [q[3], a], [q[1], b], [q[2], b]);
+  return out;
+}
+function toSegment(q: P, a: P, b: P) { const X = b.x - a.x, Y = b.y - a.y, t = Math.max(0, Math.min(1, ((q.x - a.x) * X + (q.y - a.y) * Y) / (X * X + Y * Y || 1))); return Math.hypot(a.x + t * X - q.x, a.y + t * Y - q.y); }
 export const isField = (t: EventTarget | null) => t instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(t.tagName);
 export const fmt = (v: number, d = 0) => v.toLocaleString(locale(), { minimumFractionDigits: d, maximumFractionDigits: d });
