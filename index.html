@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Plein Sud, le soleil dans la maison</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M4 26V13L16 4l12 9v13z' fill='%2322304a'/><path d='M12 26V15h8v11z' fill='%23ffb629'/></svg>" />
+<link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+<header>
+  <h1>Plein Sud</h1>
+  <div class="seg" id="tabs" role="group" aria-label="Vue">
+    <button data-tab="plan" aria-pressed="true">Plan</button><button data-tab="3d" aria-pressed="false">Vue 3D</button>
+  </div>
+  <div class="actions">
+    <button id="imp-plan" class="primary">Importer un plan</button>
+    <button id="imp-model">Importer un modèle 3D</button>
+    <button id="new">Nouveau</button>
+    <button id="open">Ouvrir</button>
+    <button id="save">Enregistrer</button>
+  </div>
+  <input type="file" id="f-plan" accept="image/*,application/pdf" hidden />
+  <input type="file" id="f-model" accept=".glb,.gltf,.obj,.stl" hidden />
+  <input type="file" id="f-open" accept=".json" hidden />
+</header>
+
+<aside id="left" aria-label="Paramètres">
+  <section>
+    <h2>Lieu</h2>
+    <label class="full">Coordonnées GPS<input id="gps" type="text" inputmode="text" autocomplete="off" spellcheck="false" aria-describedby="gps-note" /></label>
+    <p class="note" id="gps-note"></p>
+    <button id="locate" class="small">Utiliser ma position</button>
+  </section>
+  <section id="near-box" hidden>
+    <h2>Voisins et relief</h2>
+    <p class="note" id="near-note" role="status"></p>
+    <p class="note">Bâtiments : OpenStreetMap. Altitudes : <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Terrain Tiles</a>, car OpenStreetMap n'en contient pas.</p>
+  </section>
+  <section>
+    <h2>Période</h2>
+    <label class="full">Date<input id="date" type="date" /></label>
+    <label class="full">Ciel
+      <select id="sky"><option value="clear">Dégagé</option><option value="partly">Voilé, partiellement nuageux</option><option value="overcast">Couvert</option></select>
+    </label>
+  </section>
+  <section>
+    <h2>Maison</h2>
+    <div class="north">
+      <svg id="dial" viewBox="-50 -50 100 100" role="slider" tabindex="0" aria-label="Direction du nord sur le plan, en degrés" aria-valuemin="0" aria-valuemax="359">
+        <circle r="46" class="ring" /><g id="needle"><path d="M0-27 9 2H-9z" class="n" /><path d="M0 31 9 2H-9z" class="s" /><text y="-31" text-anchor="middle">N</text></g>
+      </svg>
+      <label>Nord (degrés)<input id="north" type="number" min="0" max="359" step="1" /></label>
+    </div>
+    <p class="note">Tournez la boussole pour que N pointe vers le nord réel du plan.</p>
+    <div class="grid2">
+      <label>Plafond (m)<input id="ceiling" type="number" min="1.5" max="20" step="0.05" /></label>
+      <label>Murs (m)<input id="thickness" type="number" min="0.05" max="1.5" step="0.05" /></label>
+      <label title="Hauteur du plancher au-dessus de la rue. Compte pour les ombres des obstacles.">Étage à (m)<input id="elevation" type="number" min="0" max="300" step="0.5" /></label>
+      <label>Teinte des parois<select id="reflect"><option value="0.3">Foncée</option><option value="0.5">Moyenne</option><option value="0.65">Claire</option></select></label>
+    </div>
+  </section>
+  <section id="plan-box" hidden>
+    <h2>Image du plan</h2>
+    <label class="full">Opacité<input id="opacity" type="range" min="0.1" max="1" step="0.05" /></label>
+    <div class="row"><button id="rescale" class="small">Régler l'échelle</button><button id="drop-plan" class="small">Retirer l'image</button></div>
+  </section>
+  <section id="model-box" hidden>
+    <h2>Modèle 3D</h2>
+    <p class="note" id="model-info"></p>
+    <div class="grid2">
+      <label>Unité du fichier<select id="m-unit"><option value="1">Mètre</option><option value="0.01">Centimètre</option><option value="0.001">Millimètre</option><option value="0.0254">Pouce</option></select></label>
+      <label>Axe vertical<select id="m-up"><option value="y">Y</option><option value="z">Z</option></select></label>
+      <label>Sol analysé à (m)<input id="m-floor" type="number" step="0.1" /></label>
+      <label>Couper à (m)<input id="m-cut" type="number" step="0.1" /></label>
+    </div>
+    <button id="drop-model" class="small">Revenir à mon plan</button>
+  </section>
+</aside>
+
+<main>
+  <div id="tools" role="toolbar" aria-label="Outils de dessin">
+    <button data-tool="select">Sélection</button><button data-tool="wall">Mur</button><button data-tool="partition">Cloison</button><button data-tool="window">Fenêtre</button><button data-tool="door">Porte</button><button data-tool="obstacle">Obstacle</button><button data-tool="forest">Forêt</button><button data-tool="map" hidden>Déplacer la carte</button>
+    <span class="gap"></span>
+    <button id="undo" title="Annuler (Ctrl+Z)">Annuler</button>
+  </div>
+  <div id="viewbar">
+    <div id="levels" class="seg" role="group" aria-label="Niveau affiché" hidden></div>
+    <div class="opts"><button id="grid" aria-pressed="false">Grille nord-sud</button><button id="outdoor" aria-pressed="true">Sol extérieur</button><button id="map" aria-pressed="false">Carte</button><button id="near" aria-pressed="false" title="Ombres des bâtiments autour et des montagnes">Voisins et relief</button></div>
+    <div id="turn" role="group" aria-label="Tourner la maison"><span>Tourner la maison</span><button data-turn="-5" aria-label="5 degrés vers la gauche">−5°</button><button data-turn="-1" aria-label="1 degré vers la gauche">−1°</button><button data-turn="1" aria-label="1 degré vers la droite">+1°</button><button data-turn="5" aria-label="5 degrés vers la droite">+5°</button><output id="turned"></output></div>
+  </div>
+  <div id="stage">
+    <div id="forest" role="group" aria-label="Pinceau de forêt" title="Repassez avec une autre hauteur pour remplacer les arbres" hidden>
+      <span class="seg"><button data-brush="plant" aria-pressed="true">Planter</button><button data-brush="erase" aria-pressed="false">Effacer</button></span>
+      <label>Hauteur des arbres<input id="tree-h" aria-label="Hauteur des arbres en mètres" type="number" min="1" max="60" step="1" value="12" /> m</label>
+      <label>Pinceau<input id="tree-d" aria-label="Largeur du pinceau en mètres" type="number" min="1" max="40" step="1" value="6" /> m</label>
+      <button data-brush="clear">Tout effacer</button>
+    </div>
+    <canvas id="plan" tabindex="0" aria-label="Plan de la maison"></canvas>
+    <div id="view3d" hidden></div>
+    <p id="hint" role="status"></p>
+    <div id="zoom"><button data-z="1.25" aria-label="Zoomer">+</button><button data-z="0.8" aria-label="Dézoomer">−</button><button data-z="0">Cadrer</button></div>
+    <a id="osm" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" hidden>© les contributeurs d'OpenStreetMap</a>
+    <div id="legend"></div>
+    <div id="tip" hidden></div>
+  </div>
+  <div id="time">
+    <button id="play" class="primary" aria-label="Lire la journée">Lire</button>
+    <div class="val"><output id="clock"></output><p id="sunpos"></p></div>
+    <div class="track"><input id="minutes" type="range" min="0" max="1439" step="1" aria-label="Heure de la journée" /><div id="marks" class="marks"></div></div>
+    <button id="play-year" class="primary" aria-label="Lire l'année">Lire</button>
+    <div class="val"><output id="daylabel"></output><p id="daylen"></p></div>
+    <div class="track"><input id="doy" type="range" min="1" max="365" step="1" aria-label="Jour de l'année" /><div id="seasons" class="marks"></div></div>
+  </div>
+</main>
+
+<aside id="right" aria-label="Résultats">
+  <section id="props" hidden></section>
+  <section>
+    <h2>Afficher au sol</h2>
+    <div class="seg wide" id="modes" role="group" aria-label="Donnée affichée"><button data-mode="instant">Soleil</button><button data-mode="hours">Heures</button><button data-mode="moments">Moments</button><button data-mode="lux">Luminosité</button></div>
+    <p class="note" id="mode-note"></p>
+  </section>
+  <section id="results"></section>
+</aside>
+
+<dialog id="dlg"><form method="dialog"><h2 id="dlg-t"></h2><p id="dlg-p"></p><label id="dlg-l" class="full"><span></span><input id="dlg-i" type="text" inputmode="decimal" autocomplete="off" /></label><div class="row end"><button value="cancel" id="dlg-no" formnovalidate>Annuler</button><button value="ok" class="primary" id="dlg-ok"></button></div></form></dialog>
+<div id="toast" role="alert" hidden></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

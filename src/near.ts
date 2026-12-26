@@ -1,0 +1,211 @@
+/**
+ * Ce qui entoure la maison : bâtiments voisins (OpenStreetMap) et relief (tuiles d'altitude Terrarium).
+ * Tout est exprimé en mètres autour du point GPS, x vers l'est et y vers le sud.
+ */
+import { type Geo, metersPerUnit, toUnit } from './osm';
+import type { Grove } from './model';
+import type { DaySun, Sun } from './sun';
+
+/** Distance jusqu'à laquelle un bâtiment est pris en compte. */
+const REACH = 200;
+type Ring = [number, number][];
+export interface Building { /** Contours en latitude, longitude ; les cours intérieures sont des contours comme les autres. */ rings: Ring[]; h: number; /** Hauteur absente d'OpenStreetMap, donc supposée. */ guess: boolean }
+export interface Site { lat: number; lon: number; buildings: Building[]; /** Hauteur supposée des bâtiments sans donnée. */ typical: number; /** Hauteur de l'horizon en radians, tous les 2° depuis le nord vers l'est. */ horizon: number[]; altitude: number | null; /** Pente du terrain proche : mètres gagnés par mètre vers l'est et vers le sud. */ slope: [number, number] }
+
+// ---- Bâtiments ----
+interface Element { type: string; tags?: Record<string, string>; geometry?: { lat: number; lon: number }[]; members?: { type: string; geometry?: { lat: number; lon: number }[] }[] }
+/** Raccorde bout à bout les tronçons d'un contour découpé en plusieurs lignes. */
+function join(parts: Ring[]): Ring[] {
+  const same = (a: [number, number], b: [number, number]) => a[0] === b[0] && a[1] === b[1], out: Ring[] = [], left = parts.filter((r) => r.length > 1).map((r) => r.slice());
+  while (left.length) {
+    const r = left.pop()!;
+    while (!same(r[0], r.at(-1)!)) {
+      const i = left.findIndex((q) => same(q[0], r.at(-1)!) || same(q.at(-1)!, r.at(-1)!));
+      if (i < 0) break;
+      const q = left.splice(i, 1)[0]; if (!same(q[0], r.at(-1)!)) q.reverse();
+      r.push(...q.slice(1));
+    }
+    if (r.length > 3 && same(r[0], r.at(-1)!)) out.push(r.slice(0, -1));
+  }
+  return out;
+}
+export function readBuildings(els: Element[]): { buildings: Building[]; typical: number } {
+  const out: Building[] = [], known: number[] = [];
+  for (const e of els) {
+    const t = e.tags ?? {};
+    if (t.location === 'underground' || t.building === 'no') continue;
+    const pts = (g?: { lat: number; lon: number }[]): Ring => (g ?? []).filter(Boolean).map((q) => [q.lat, q.lon]);
+    const rings = join(e.type === 'relation' ? (e.members ?? []).filter((m) => m.type === 'way').map((m) => pts(m.geometry)) : [pts(e.geometry)]);
+    if (!rings.length) continue;
+    const num = (s?: string) => { const v = parseFloat((s ?? '').replace(',', '.')); return v > 0 && v < 900 ? v : 0; };
+    // Trois mètres par étage, plus un mètre de toit ou d'acrotère.
+    const h = num(t.height) || (num(t['building:levels']) ? num(t['building:levels']) * 3 + 1 : 0), small = /^(garage|garages|shed|hut|carport|greenhouse|roof)$/.test(t.building ?? '');
+    if (h && !small) known.push(h);
+    out.push({ rings, h: h || (small ? 3 : 0), guess: !h });
+  }
+  known.sort((a, b) => a - b);
+  const typical = known.length >= 5 ? known[known.length >> 1] : 6;
+  for (const b of out) b.h ||= typical;
+  return { buildings: out, typical };
+}
+async function fetchBuildings(g: Geo) {
+  const at = `(around:${REACH + 50},${g.lat.toFixed(5)},${g.lon.toFixed(5)})`;
+  const r = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: new URLSearchParams({ data: `[out:json][timeout:25];(way[building]${at};relation[building]${at};);out tags geom;` }), signal: AbortSignal.timeout(35000) });
+  if (!r.ok) throw new Error(`Overpass ${r.status}`);
+  return readBuildings((await r.json()).elements);
+}
+
+// ---- Relief ----
+type Height = (x: number, y: number) => number;
+const DEG = Math.PI / 180, EARTH_R = 6371000;
+/** Altitude autour du point, à partir de tuiles d'un niveau de zoom, bonne jusqu'à `reach` mètres. */
+async function terrain(g: Geo, z: number, reach: number): Promise<Height> {
+  const n = 2 ** z, u = toUnit(g), M = metersPerUnit(g.lat), px = 256 * n, x0 = Math.floor((u.x - reach / M) * n), x1 = Math.floor((u.x + reach / M) * n), y0 = Math.max(0, Math.floor((u.y - reach / M) * n)), y1 = Math.min(n - 1, Math.floor((u.y + reach / M) * n));
+  const tiles = new Map<string, Uint8ClampedArray>();
+  await Promise.all(Array.from({ length: (x1 - x0 + 1) * (y1 - y0 + 1) }, async (_, i) => {
+    const x = x0 + (i % (x1 - x0 + 1)), y = y0 + Math.floor(i / (x1 - x0 + 1));
+    const r = await fetch(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${((x % n) + n) % n}/${y}.png`, { signal: AbortSignal.timeout(25000) });
+    if (!r.ok) throw new Error(`Relief ${r.status}`);
+    const im = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }), c = document.createElement('canvas'); c.width = c.height = 256;
+    const ctx = c.getContext('2d', { willReadFrequently: true })!; ctx.drawImage(im, 0, 0); tiles.set(`${x}/${y}`, ctx.getImageData(0, 0, 256, 256).data);
+  }));
+  const at = (i: number, j: number) => { const d = tiles.get(`${Math.floor(i / 256)}/${Math.floor(j / 256)}`); if (!d) return 0; const o = ((((i % 256) + 256) % 256) + (j % 256) * 256) * 4; return d[o] * 256 + d[o + 1] + d[o + 2] / 256 - 32768; };
+  return (x, y) => {
+    const a = (u.x + x / M) * px - 0.5, b = (u.y + y / M) * px - 0.5, i = Math.floor(a), j = Math.floor(b), f = a - i, k = b - j;
+    return (at(i, j) * (1 - f) + at(i + 1, j) * f) * (1 - k) + (at(i, j + 1) * (1 - f) + at(i + 1, j + 1) * f) * k;
+  };
+}
+/** Profil de l'horizon et pente locale. On part de 300 m : plus près, ces altitudes sont trop grossières. */
+export function readRelief(near: Height, far: Height): Pick<Site, 'horizon' | 'altitude' | 'slope'> {
+  const eye = near(0, 0) + 1.5, horizon: number[] = [];
+  for (let a = 0; a < 180; a++) {
+    const s = Math.sin(a * 2 * DEG), c = -Math.cos(a * 2 * DEG); let best = 0;
+    // La courbure de la Terre, un peu compensée par la réfraction, abaisse les sommets lointains.
+    for (let d = 300; d < 25000; d *= 1.03) best = Math.max(best, ((d < 4000 ? near : far)(s * d, c * d) - eye - (0.87 * d * d) / (2 * EARTH_R)) / d);
+    horizon.push(Math.round(Math.atan(best) * 1e4) / 1e4);
+  }
+  let sx = 0, sy = 0, n = 0;
+  for (let i = -5; i <= 5; i++) for (let j = -5; j <= 5; j++) { const h = near(i * 40, j * 40); sx += h * i * 40; sy += h * j * 40; n += (i * 40) ** 2; }
+  return { horizon, altitude: Math.round(near(0, 0)), slope: [sx / n, sy / n] };
+}
+
+/** Télécharge les alentours. Un des deux services peut manquer : on garde alors l'autre. */
+export async function fetchSite(g: Geo): Promise<{ site: Site; missing: string[] }> {
+  const [b, r] = await Promise.allSettled([fetchBuildings(g), Promise.all([terrain(g, 12, 4300), terrain(g, 9, 25500)]).then(([n, f]) => readRelief(n, f))]);
+  if (b.status === 'rejected' && r.status === 'rejected') throw new Error('Les alentours');
+  const site: Site = { lat: g.lat, lon: g.lon, buildings: [], typical: 6, horizon: [], altitude: null, slope: [0, 0], ...(b.status === 'fulfilled' ? b.value : {}), ...(r.status === 'fulfilled' ? r.value : {}) };
+  return { site, missing: [...(b.status === 'rejected' ? ['les bâtiments voisins'] : []), ...(r.status === 'rejected' ? ['le relief'] : [])] };
+}
+/** Déplacement en mètres (est, sud) de a vers b. */
+export function offset(a: Geo, b: Geo): [number, number] { const u = toUnit(a), v = toUnit(b), m = metersPerUnit(a.lat); return [(v.x - u.x) * m, (v.y - u.y) * m]; }
+
+// ---- Ombres ----
+export interface Solid { rings: Ring[]; /** Bas et haut par rapport au sol de la maison. */ base: number; top: number; guess: boolean }
+/** Position et orientation de la maison dans son plan. */
+export interface Frame { x: number; y: number; north: number; /** Hauteur du sol extérieur dans le plan. */ ground: number; /** Points semés sur l'emprise de la maison. */ foot: [number, number][]; /** Arbres plantés au pinceau, en coordonnées du plan. */ trees?: Grove[] }
+export const EMPTY_SITE: Site = { lat: 0, lon: 0, buildings: [], typical: 6, horizon: [], altitude: null, slope: [0, 0] };
+type Blocks = (x: number, y: number, h: number) => boolean;
+const RISE = 32;
+
+function inside(rings: Ring[], x: number, y: number) {
+  let on = false;
+  for (const r of rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) if (r[i][1] > y !== r[j][1] > y && x < ((r[j][0] - r[i][0]) * (y - r[i][1])) / (r[j][1] - r[i][1]) + r[i][0]) on = !on;
+  return on;
+}
+
+export class Around {
+  readonly solids: Solid[] = [];
+  /** Hauteur bâtie par case d'un mètre. */
+  private top = new Float32Array((2 * REACH) ** 2); private solid = new Uint8Array((2 * REACH) ** 2); private max = 0;
+  private cos: number; private sin: number;
+  /** Nœuds où l'on connaît la hauteur d'ombre, dans un disque autour de la maison. */
+  private step = 1.25; private n: number; private R: number;
+  private shades = new Map<string, Float32Array>(); private rises = new Map<number, Float32Array>();
+  private last: { sun: Sun; fn: Blocks | null } | null = null;
+
+  constructor(readonly site: Site, geo: Geo, private frame: Frame, reach: number) {
+    const a = (frame.north * Math.PI) / 180; this.cos = Math.cos(a); this.sin = Math.sin(a);
+    const foot = frame.foot.map(([x, y]) => this.toGeo(x, y)), S = 2 * REACH;
+    this.R = reach + Math.max(4, ...foot.map(([x, y]) => Math.hypot(x, y))); this.n = Math.ceil((2 * this.R) / this.step) + 2;
+    for (const b of site.buildings) {
+      const rings = b.rings.map((r) => r.map(([lat, lon]) => offset(geo, { lat, lon }) as [number, number])), all = rings.flat();
+      if (!all.some(([x, y]) => Math.abs(x) < REACH && Math.abs(y) < REACH)) continue;
+      // La maison étudiée figure en général elle-même sur la carte : on ne la compte pas comme voisine.
+      if (foot.length && foot.filter(([x, y]) => inside(rings, x, y)).length > foot.length * 0.25) continue;
+      const cx = all.reduce((s, q) => s + q[0], 0) / all.length, cy = all.reduce((s, q) => s + q[1], 0) / all.length, base = site.slope[0] * cx + site.slope[1] * cy;
+      const solid = { rings, base, top: base + b.h, guess: b.guess }; this.solids.push(solid);
+      if (solid.top <= 0) continue;
+      const ys = all.map((q) => q[1]);
+      for (let j = Math.max(0, Math.floor(Math.min(...ys) + REACH)); j < Math.min(S, Math.ceil(Math.max(...ys) + REACH)); j++) {
+        const y = j + 0.5 - REACH, xs: number[] = [];
+        for (const r of rings) for (let i = 0, k = r.length - 1; i < r.length; k = i++) if (r[i][1] > y !== r[k][1] > y) xs.push(((r[k][0] - r[i][0]) * (y - r[i][1])) / (r[k][1] - r[i][1]) + r[i][0]);
+        xs.sort((p, q) => p - q);
+        for (let k = 0; k + 1 < xs.length; k += 2) for (let i = Math.max(0, Math.round(xs[k] + REACH)); i < Math.min(S, Math.round(xs[k + 1] + REACH)); i++) { this.top[j * S + i] = Math.max(this.top[j * S + i], solid.top); this.solid[j * S + i] = 1; }
+      }
+    }
+    for (const g of frame.trees ?? []) {
+      const [x, y] = this.toGeo(g.x, g.y);
+      for (let j = Math.max(0, Math.floor(y - g.r + REACH)); j < Math.min(S, y + g.r + REACH); j++) for (let i = Math.max(0, Math.floor(x - g.r + REACH)); i < Math.min(S, x + g.r + REACH); i++) if (Math.hypot(i + 0.5 - REACH - x, j + 0.5 - REACH - y) <= g.r) this.top[j * S + i] = Math.max(this.top[j * S + i], g.h);
+    }
+    // Un voisin dessiné un peu trop près ne doit pas entrer dans la maison.
+    for (const [x, y] of foot) for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) { const i = Math.floor(x + REACH) + u, j = Math.floor(y + REACH) + v; if (i >= 0 && j >= 0 && i < S && j < S) { this.top[j * S + i] = 0; this.solid[j * S + i] = 0; } }
+    for (const v of this.top) if (v > this.max) this.max = v;
+  }
+  private toGeo(x: number, y: number): [number, number] { const u = x - this.frame.x, v = y - this.frame.y; return [u * this.cos + v * this.sin, -u * this.sin + v * this.cos]; }
+  private cell(x: number, y: number) { const i = Math.floor(x + REACH), j = Math.floor(y + REACH), S = 2 * REACH; return i < 0 || j < 0 || i >= S || j >= S ? -1 : j * S + i; }
+  private height(x: number, y: number) { const c = this.cell(x, y); return c < 0 ? 0 : this.top[c]; }
+  /** Vrai si ce point du plan est dans un bâtiment voisin. */
+  built(x: number, y: number) { const [a, b] = this.toGeo(x, y); const c = this.cell(a, b); return c >= 0 && this.solid[c] > 0; }
+  /** Hauteur de l'horizon dans cette direction, en radians. */
+  horizon(az: number) { const h = this.site.horizon; if (!h.length) return 0; const k = ((((az / DEG) % 360) + 360) % 360) / 2, i = Math.floor(k); return h[i % 180] * (1 - k + i) + h[(i + 1) % 180] * (k - i); }
+  /** Le soleil est levé, mais encore derrière le relief. */
+  hidden(sun: Sun) { return sun.alt > 0 && sun.alt < this.horizon(sun.az); }
+
+  private sample(f: Float32Array, o: number, x: number, y: number) {
+    const n = this.n, a = Math.max(0, Math.min(n - 1.001, (x + this.R) / this.step)), b = Math.max(0, Math.min(n - 1.001, (y + this.R) / this.step)), i = Math.floor(a), j = Math.floor(b), u = a - i, v = b - j, c = o + j * n + i;
+    return (f[c] * (1 - u) + f[c + 1] * u) * (1 - v) + (f[c + n] * (1 - u) + f[c + n + 1] * u) * v;
+  }
+  private march(fn: (x: number, y: number, c: number) => void) {
+    const lim = (this.R + 2) ** 2;
+    for (let j = 0; j < this.n; j++) for (let i = 0; i < this.n; i++) { const x = i * this.step - this.R, y = j * this.step - this.R; if (x * x + y * y < lim) fn(x, y, j * this.n + i); }
+  }
+  /** Test d'ombre pour une position du soleil, ou null si rien ne le cache. */
+  blocks(sun: Sun): Blocks | null {
+    if (this.last?.sun === sun) return this.last.fn;
+    let fn: Blocks | null = null;
+    if (this.hidden(sun)) fn = () => true;
+    else if (this.max > 0 && sun.alt > 0) {
+      const id = `${sun.az.toFixed(4)}/${sun.alt.toFixed(4)}`;
+      let f = this.shades.get(id);
+      if (!f) {
+        // Pour chaque nœud, on avance vers le soleil : hauteur sous laquelle on est à l'ombre d'un voisin.
+        const g = new Float32Array(this.n * this.n), dx = Math.sin(sun.az), dy = -Math.cos(sun.az), tan = Math.tan(sun.alt), end = Math.min(REACH * 1.4, this.max / tan);
+        this.march((x, y, c) => { let best = 0; for (let t = 0.5; t < end; t += Math.max(1, t * 0.03)) { const h = this.height(x + dx * t, y + dy * t) - t * tan; if (h > best) best = h; } g[c] = best; });
+        if (this.shades.size > 400) this.shades.clear();
+        this.shades.set(id, (f = g));
+      }
+      const s = f, ground = this.frame.ground;
+      fn = (x, y, h) => { const [a, b] = this.toGeo(x, y); return this.sample(s, 0, a, b) > Math.max(0.05, h - ground); };
+    }
+    this.last = { sun, fn };
+    return fn;
+  }
+  /** Tangente de la hauteur où commence le ciel, vue de (x, y, h) dans une direction du plan. */
+  rise(x: number, y: number, h: number, dx: number, dy: number): number {
+    const z = Math.max(0, Math.round((h - this.frame.ground) * 2) / 2), n2 = this.n * this.n;
+    let f = this.rises.get(z);
+    if (!f) {
+      const g = new Float32Array(n2 * RISE);
+      for (let k = 0; k < RISE; k++) {
+        const az = (k / RISE) * 2 * Math.PI, sx = Math.sin(az), sy = -Math.cos(az), far = Math.tan(this.horizon(az));
+        this.march((a, b, c) => { let best = far; if (this.max > z) for (let t = 0.75; t < REACH; t += Math.max(1.5, t * 0.06)) { const v = (this.height(a + sx * t, b + sy * t) - z) / t; if (v > best) best = v; } g[k * n2 + c] = best; });
+      }
+      if (this.rises.size > 12) this.rises.clear();
+      this.rises.set(z, (f = g));
+    }
+    const [a, b] = this.toGeo(x, y), ex = dx * this.cos + dy * this.sin, ey = -dx * this.sin + dy * this.cos, k = Math.round((Math.atan2(ex, -ey) / (2 * Math.PI)) * RISE + RISE) % RISE;
+    return this.sample(f, k * n2, a, b);
+  }
+  /** Minutes de soleil que le relief seul retire à cette journée. */
+  lostMinutes(day: DaySun) { let n = 0; for (let m = 0; m < 1440; m += 2) if (this.hidden(day.at(m))) n += 2; return n; }
+}
