@@ -1,29 +1,38 @@
-/** Altitudes (tuiles Terrarium, libres et sans clé) et courbes de niveau dessinées sur la carte. */
+/** Altitudes Mapterhorn (libres, sans clé, monde entier) et courbes de niveau dessinées sur la carte. */
 import { type Geo, metersPerUnit, tileArrived, toUnit } from './osm';
 import { fmt } from './editor';
 
-/** Altitudes d'une tuile de 256 × 256 points, en mètres. */
-export async function loadHeights(z: number, x: number, y: number): Promise<Float32Array> {
-  const n = 2 ** z, r = await fetch(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${((x % n) + n) % n}/${y}.png`, { signal: AbortSignal.timeout(25000) });
+/** Côté d'une tuile d'altitude, en points. */
+export const DEM = 512;
+/** Jusqu'au zoom 12, tout le globe est couvert, par pas d'environ 30 m ; au-delà, seulement les pays qui publient mieux. */
+export const DEM_WORLD = 12, DEM_BEST = 17;
+/** Altitudes d'une tuile, en mètres, ou null si le lieu n'est pas couvert à ce zoom. */
+export async function loadHeights(z: number, x: number, y: number): Promise<Float32Array | null> {
+  const n = 2 ** z, r = await fetch(`https://tiles.mapterhorn.com/${z}/${((x % n) + n) % n}/${y}.webp`, { signal: AbortSignal.timeout(25000) });
+  // En pleine mer, il n'y a pas de tuile du tout.
+  if (r.status === 404) return z > DEM_WORLD ? null : new Float32Array(DEM * DEM);
   if (!r.ok) throw new Error(`Relief ${r.status}`);
-  const im = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }), c = document.createElement('canvas'); c.width = c.height = 256;
+  const im = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }), c = document.createElement('canvas'); c.width = c.height = DEM;
   const ctx = c.getContext('2d', { willReadFrequently: true })!; ctx.drawImage(im, 0, 0);
-  const d = ctx.getImageData(0, 0, 256, 256).data, out = new Float32Array(65536);
+  const d = ctx.getImageData(0, 0, DEM, DEM).data, out = new Float32Array(DEM * DEM);
   for (let i = 0; i < out.length; i++) out[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768;
   return out;
 }
 
 // ---- Tuiles gardées pour la carte ----
 const cache = new Map<string, Float32Array | 'wait' | 'fail'>();
+/** Zoom le plus fin disponible, par secteur : on l'apprend en recevant un refus. */
+const finest = new Map<string, number>();
+const sector = (g: Geo) => { const u = toUnit(g), n = 2 ** DEM_WORLD; return `${Math.floor(u.x * n)}/${Math.floor(u.y * n)}`; };
 let onFail: (() => void) | null = null;
 export const onHeightFailure = (f: () => void) => { onFail = f; };
 export const retryHeights = () => { for (const [k, v] of cache) if (v === 'fail') cache.delete(k); };
-function heights(z: number, x: number, y: number): Float32Array | null {
+function heights(z: number, x: number, y: number, area: string): Float32Array | null {
   const k = `${z}/${x}/${y}`, v = cache.get(k);
   if (v === undefined) {
-    if (cache.size > 150) cache.delete(cache.keys().next().value!);
+    if (cache.size > 60) cache.delete(cache.keys().next().value!);
     cache.set(k, 'wait');
-    loadHeights(z, x, y).then((h) => { cache.set(k, h); tileArrived(); }, () => { const first = ![...cache.values()].includes('fail'); cache.set(k, 'fail'); if (first) onFail?.(); });
+    loadHeights(z, x, y).then((h) => { if (h) cache.set(k, h); else { cache.delete(k); finest.set(area, Math.min(finest.get(area) ?? DEM_BEST, z - 1)); } tileArrived(); }, () => { const first = ![...cache.values()].includes('fail'); cache.set(k, 'fail'); if (first) onFail?.(); });
   }
   return v instanceof Float32Array ? v : null;
 }
@@ -62,7 +71,7 @@ let last: { key: string; curves: Curve[]; every: number; full: boolean } | null 
  * px : pixels par mètre ; bold : grossissement des traits et des chiffres, pour la vue 3D.
  */
 export function drawContours(ctx: CanvasRenderingContext2D, g: Geo, view: { x0: number; y0: number; x1: number; y1: number }, px: number, bold = 1) {
-  const M = metersPerUnit(g.lat), u = toUnit(g), z = Math.max(2, Math.min(14, Math.round(Math.log2((px * M) / 256)))), n = 2 ** z, size = 256 * n;
+  const M = metersPerUnit(g.lat), u = toUnit(g), area = sector(g), z = Math.max(2, Math.min(finest.get(area) ?? DEM_BEST, Math.round(Math.log2((px * M) / DEM)))), n = 2 ** z, size = DEM * n;
   // Grille calée sur le monde, pour que les courbes ne tremblent pas quand on déplace la carte.
   const cell = CELL / px / M, i0 = Math.floor((u.x + view.x0 / M) / cell), j0 = Math.floor((u.y + view.y0 / M) / cell), nx = Math.ceil((u.x + view.x1 / M) / cell) - i0 + 2, ny = Math.ceil((u.y + view.y1 / M) / cell) - j0 + 2;
   if (nx * ny > 250000) return;
@@ -70,9 +79,9 @@ export function drawContours(ctx: CanvasRenderingContext2D, g: Geo, view: { x0: 
   if (last?.key !== key || !last.full) {
     let full = true, tx = NaN, ty = NaN, tile: Float32Array | null = null;
     const at = (i: number, j: number) => {
-      const a = i >> 8, b = j >> 8;
-      if (a !== tx || b !== ty) { tx = a; ty = b; tile = b < 0 || b >= n ? null : heights(z, a, b); if (!tile && b >= 0 && b < n) full = false; }
-      return tile ? tile[((j & 255) << 8) | (i & 255)] : NaN;
+      const a = Math.floor(i / DEM), b = Math.floor(j / DEM);
+      if (a !== tx || b !== ty) { tx = a; ty = b; tile = b < 0 || b >= n ? null : heights(z, a, b, area); if (!tile && b >= 0 && b < n) full = false; }
+      return tile ? tile[(j - b * DEM) * DEM + i - a * DEM] : NaN;
     };
     // Lissage cubique : de près, un point d'altitude couvre plusieurs mètres.
     const w = (f: number) => [(1 - f) ** 3 / 6, (3 * f ** 3 - 6 * f * f + 4) / 6, (-3 * f ** 3 + 3 * f * f + 3 * f + 1) / 6, f ** 3 / 6], h = new Float32Array(nx * ny);

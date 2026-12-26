@@ -73,8 +73,8 @@ Anything displayed that depends on the date must go through both `live()` and `h
 - **Altitude.** Its effect on the strength of the sun was considered, then dropped at the user's request. Do not add it unless asked again.
 
 **Surroundings**
-- **Terrain.** OpenStreetMap has no elevations. They come from Terrarium tiles, which are free and need no key. The effect depends on the place: on 21 December the horizon takes away about 5 h of sun in Chamonix; in Lyon it takes away 14 min on 20 April.
-- **Horizon.** It starts at 300 m, because these elevations are too coarse up close, and allows for the curvature of the Earth.
+- **Terrain.** OpenStreetMap has no elevations. They come from [Mapterhorn](https://mapterhorn.com/data-access/), which is free, needs no key and gathers national surveys. Against the French IGN survey, at Chamonix, Lyon and Montmartre, it was within 0.2 m on average with a spread under 1 m; the previous source, Terrain Tiles, was 3 to 7 m off with a spread of 1 to 6 m. Zoom 12 covers the world; finer zooms exist only in some countries, so a 404 means trying one level lower. The effect depends on the place: on 21 December the horizon takes away about 5 h of sun in Chamonix; in Lyon it takes away 14 min on 20 April.
+- **Horizon.** It starts at 150 m, because it is read from 30 m elevations, too coarse up close, and allows for the curvature of the Earth.
 - **Contour lines.** They are computed from the same elevations rather than fetched as ready-made map tiles, which avoids another service. The interval adapts to the zoom and slope, from 1 to 1,000 m, with every fifth line thicker. Elevations are smoothed, because a single point covers several metres. The lines need the map to be on and do not affect the sun.
 - **Neighbours' shadows.** Testing each point against hundreds of walls would be too slow. Heights are put on a one-metre grid; for each sun position, we compute the height below which a point is in shade. Shadow edges are therefore right to about a metre.
 - **House on the map.** A building that covers more than a quarter of the house being studied is taken to be that house, and ignored.

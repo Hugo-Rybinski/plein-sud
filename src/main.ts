@@ -443,7 +443,8 @@ function turnHouse(d: number) {
 function showTurn() { $('#turned').textContent = turned ? `${turned > 0 ? '+' : '−'}${Math.abs(turned)}° ${L('depuis le départ', 'from the start')}` : L('Position de départ', 'Starting position'); }
 $('#turn').addEventListener('click', (e) => { const d = Number((e.target as HTMLElement).dataset.turn); if (d) turnHouse(d); });
 // ---- Voisins et relief ----
-const SITE = 'plein-sud-alentours';
+/** Le numéro change quand la source ou le contenu change, pour ne pas relire d'anciennes données. */
+const SITE = 'plein-sud-alentours-2'; localStorage.removeItem('plein-sud-alentours');
 let aroundAt: Geo = { lat: 0, lon: 0 }, siteAsk = 0;
 /** Message en cours, sous forme de fonction pour suivre un changement de langue. */
 let nearState = () => '';

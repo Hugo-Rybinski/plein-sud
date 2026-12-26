@@ -5,7 +5,7 @@ import { PAGE } from '../src/i18n';
 describe('traduction de la page', () => {
   const html = page.replace(/<(script|style)[\s\S]*?<\/\1>/g, '');
   // Noms propres, unités et symboles : identiques dans les deux langues.
-  const same = new Set(['Plein Sud', 'Terrain Tiles', 'FR', 'EN', 'Français', 'English', 'N', 'Y', 'Z', 'm']);
+  const same = new Set(['Plein Sud', 'Mapterhorn', 'FR', 'EN', 'Français', 'English', 'N', 'Y', 'Z', 'm']);
   const texts = [...html.replace(/<[^>]+>/g, '\n').split('\n'), ...[...html.matchAll(/(?:title|aria-label)="([^"]+)"/g)].map((m) => m[1])].map((t) => t.trim()).filter((t) => /[a-zà-ÿ]/i.test(t) && !same.has(t));
   it('a une version anglaise pour chaque texte fixe', () => { expect(texts.length).toBeGreaterThan(80); expect(texts.filter((t) => !(t in PAGE))).toEqual([]); });
   it('ne garde pas de traduction inutile', () => { expect(Object.keys(PAGE).filter((t) => !texts.includes(t))).toEqual([]); });

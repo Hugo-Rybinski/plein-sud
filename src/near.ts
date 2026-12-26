@@ -1,9 +1,9 @@
 /**
- * Ce qui entoure la maison : bâtiments voisins (OpenStreetMap) et relief (tuiles d'altitude Terrarium).
+ * Ce qui entoure la maison : bâtiments voisins (OpenStreetMap) et relief (altitudes Mapterhorn).
  * Tout est exprimé en mètres autour du point GPS, x vers l'est et y vers le sud.
  */
 import { type Geo, metersPerUnit, toUnit } from './osm';
-import { loadHeights } from './terrain';
+import { DEM, DEM_WORLD, loadHeights } from './terrain';
 import type { Grove } from './model';
 import type { DaySun, Sun } from './sun';
 
@@ -59,27 +59,26 @@ async function fetchBuildings(g: Geo) {
 // ---- Relief ----
 type Height = (x: number, y: number) => number;
 const DEG = Math.PI / 180, EARTH_R = 6371000;
-/** Altitude autour du point, à partir de tuiles d'un niveau de zoom, bonne jusqu'à `reach` mètres. */
-async function terrain(g: Geo, z: number, reach: number): Promise<Height> {
-  const n = 2 ** z, u = toUnit(g), M = metersPerUnit(g.lat), px = 256 * n, x0 = Math.floor((u.x - reach / M) * n), x1 = Math.floor((u.x + reach / M) * n), y0 = Math.max(0, Math.floor((u.y - reach / M) * n)), y1 = Math.min(n - 1, Math.floor((u.y + reach / M) * n));
-  const tiles = new Map<string, Float32Array>();
-  await Promise.all(Array.from({ length: (x1 - x0 + 1) * (y1 - y0 + 1) }, async (_, i) => {
-    const x = x0 + (i % (x1 - x0 + 1)), y = y0 + Math.floor(i / (x1 - x0 + 1));
-    tiles.set(`${x}/${y}`, await loadHeights(z, x, y));
-  }));
-  const at = (i: number, j: number) => { const d = tiles.get(`${Math.floor(i / 256)}/${Math.floor(j / 256)}`); if (!d) return 0; return d[(((i % 256) + 256) % 256) + (j % 256) * 256]; };
-  return (x, y) => {
-    const a = (u.x + x / M) * px - 0.5, b = (u.y + y / M) * px - 0.5, i = Math.floor(a), j = Math.floor(b), f = a - i, k = b - j;
-    return (at(i, j) * (1 - f) + at(i + 1, j) * f) * (1 - k) + (at(i, j + 1) * (1 - f) + at(i + 1, j + 1) * f) * k;
-  };
+/** Altitude autour du point, bonne jusqu'à `reach` mètres ; descend d'un zoom tant que le lieu n'est pas couvert. */
+async function terrain(g: Geo, zoom: number, reach: number): Promise<Height> {
+  for (let z = zoom; ; z--) {
+    const n = 2 ** z, u = toUnit(g), M = metersPerUnit(g.lat), px = DEM * n, x0 = Math.floor((u.x - reach / M) * n), x1 = Math.floor((u.x + reach / M) * n), y0 = Math.max(0, Math.floor((u.y - reach / M) * n)), y1 = Math.min(n - 1, Math.floor((u.y + reach / M) * n));
+    const got = await Promise.all(Array.from({ length: (x1 - x0 + 1) * (y1 - y0 + 1) }, (_, i) => loadHeights(z, x0 + (i % (x1 - x0 + 1)), y0 + Math.floor(i / (x1 - x0 + 1)))));
+    if (z > DEM_WORLD && got.includes(null)) continue;
+    const at = (i: number, j: number) => { const a = Math.floor(i / DEM), b = Math.floor(j / DEM), d = a < x0 || a > x1 || b < y0 || b > y1 ? null : got[(b - y0) * (x1 - x0 + 1) + a - x0]; return d ? d[(j - b * DEM) * DEM + i - a * DEM] : 0; };
+    return (x, y) => {
+      const a = (u.x + x / M) * px - 0.5, b = (u.y + y / M) * px - 0.5, i = Math.floor(a), j = Math.floor(b), f = a - i, k = b - j;
+      return (at(i, j) * (1 - f) + at(i + 1, j) * f) * (1 - k) + (at(i, j + 1) * (1 - f) + at(i + 1, j + 1) * f) * k;
+    };
+  }
 }
-/** Profil de l'horizon et pente locale. On part de 300 m : plus près, ces altitudes sont trop grossières. */
+/** Profil de l'horizon et pente locale. On part de 150 m : plus près, ces altitudes, au pas de 30 m, sont trop grossières. */
 export function readRelief(near: Height, far: Height): Pick<Site, 'horizon' | 'altitude' | 'slope'> {
   const eye = near(0, 0) + 1.5, horizon: number[] = [];
   for (let a = 0; a < 180; a++) {
     const s = Math.sin(a * 2 * DEG), c = -Math.cos(a * 2 * DEG); let best = 0;
     // La courbure de la Terre, un peu compensée par la réfraction, abaisse les sommets lointains.
-    for (let d = 300; d < 25000; d *= 1.03) best = Math.max(best, ((d < 4000 ? near : far)(s * d, c * d) - eye - (0.87 * d * d) / (2 * EARTH_R)) / d);
+    for (let d = 150; d < 25000; d *= 1.03) best = Math.max(best, ((d < 4000 ? near : far)(s * d, c * d) - eye - (0.87 * d * d) / (2 * EARTH_R)) / d);
     horizon.push(Math.round(Math.atan(best) * 1e4) / 1e4);
   }
   let sx = 0, sy = 0, n = 0;

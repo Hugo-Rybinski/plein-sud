@@ -52,9 +52,9 @@ Everything is computed in the browser; plans and models are never sent anywhere.
 | Option | Service | Receives |
 |---|---|---|
 | Map | tile.openstreetmap.org | The area shown |
-| Contour lines | s3.amazonaws.com, Terrain Tiles dataset (elevations) | The area shown |
+| Contour lines | tiles.mapterhorn.com (elevations) | The area shown |
 | Neighbours and terrain | overpass-api.de (buildings) | The coordinates, to within a metre |
-| Neighbours and terrain | s3.amazonaws.com, Terrain Tiles dataset (elevations) | The area, to within a few kilometres |
+| Neighbours and terrain | tiles.mapterhorn.com (elevations) | The area, to within a few kilometres |
 
 ## Example files
 
@@ -73,7 +73,7 @@ Everything is computed in the browser; plans and models are never sent anywhere.
 
 - A drawn house has a single level and a flat roof; 3D models can have several levels.
 - The ground is flat around the house. Slope is only used to place neighbours higher or lower.
-- Contour lines come from fairly coarse elevations: they show the general slope, not the detail of a garden.
+- Elevations are precise to a metre or so where a country publishes detailed surveys (most of Europe, the United States, Japan…). Elsewhere there is one point every 30 m, and only the general slope shows.
 - Many buildings have no height in OpenStreetMap. They get the median height of known neighbours, or 6 m.
 - Trees block all light, even in winter. Trees in OpenStreetMap are not used.
 - Forest is painted on the plan, not on an imported model.
@@ -83,4 +83,4 @@ Everything is computed in the browser; plans and models are never sent anywhere.
 
 How it works inside, and why, is in [AGENTS.md](AGENTS.md).
 
-Data: © OpenStreetMap contributors; elevations from [Terrain Tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
+Data: © OpenStreetMap contributors; elevations from [© Mapterhorn](https://mapterhorn.com/attribution/).
