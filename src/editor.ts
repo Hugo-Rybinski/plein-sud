@@ -6,7 +6,7 @@ import { type Geo, drawMap } from './osm';
 import { drawContours } from './terrain';
 import type { Solid } from './near';
 
-export type Tool = 'select' | 'wall' | 'partition' | 'window' | 'door' | 'obstacle' | 'scale' | 'map' | 'forest';
+export type Tool = 'select' | 'wall' | 'partition' | 'window' | 'door' | 'obstacle' | 'scale' | 'map' | 'forest' | 'aim';
 export type Selection = { type: 'wall' | 'opening'; id: string } | null;
 type P = { x: number; y: number };
 
@@ -29,6 +29,9 @@ export interface EditorHost {
   selected: (s: Selection) => void;
   toolChanged: (t: Tool) => void;
   scaled: (px: number, a: P) => void;
+  /** Flèche tracée vers une direction connue, et nom de cette direction. */
+  aimed: (dx: number, dy: number) => void;
+  aimName: () => string;
   probe: (text: string | null, x: number, y: number) => void;
   probeAt: (x: number, y: number) => string | null;
 }
@@ -181,10 +184,11 @@ export class Editor {
       this.setTool('select'); this.select({ type: 'opening', id: o.id });
       return;
     }
-    const pt = this.snap(q, e.altKey || this.tool === 'scale');
-    if (!this.start) { this.start = pt; this.draw(); return; }
+    const pt = this.snap(q, e.altKey || this.tool === 'scale' || this.tool === 'aim');
+    if (!this.start) { this.start = pt; this.hover = pt; this.draw(); return; }
     const len = Math.hypot(pt.x - this.start.x, pt.y - this.start.y);
     if (len < 0.05) return;
+    if (this.tool === 'aim') { this.aim(pt); return; }
     if (this.tool === 'scale') { const a = this.start; this.start = null; this.host.scaled(len, a); return; }
     this.host.begin();
     const closing = this.snapped;
@@ -192,6 +196,7 @@ export class Editor {
     this.start = closing || this.tool === 'obstacle' ? null : pt;
     this.host.edited(true);
   }
+  private aim(to: P) { const a = this.start!; this.start = null; this.host.aimed(to.x - a.x, to.y - a.y); }
   /** Plante ou arrache sous le pinceau, depuis le dernier point pour ne pas laisser de trou. */
   private paint(q: P) {
     const d = this.drag; if (d?.kind !== 'forest') return;
@@ -226,12 +231,14 @@ export class Editor {
       this.host.edited(false);
       return;
     }
-    this.hover = this.tool === 'select' || this.tool === 'map' || this.tool === 'forest' ? q : this.tool === 'window' || this.tool === 'door' ? q : this.snap(q, e.altKey || this.tool === 'scale');
+    this.hover = this.tool === 'select' || this.tool === 'map' || this.tool === 'forest' ? q : this.tool === 'window' || this.tool === 'door' ? q : this.snap(q, e.altKey || this.tool === 'scale' || this.tool === 'aim');
     this.host.probe(this.tool === 'select' || this.tool === 'map' ? this.host.probeAt(q.x, q.y) : null, e.offsetX, e.offsetY);
     this.draw();
   }
   private up() {
     const d = this.drag; this.drag = null;
+    // La flèche se trace en deux clics ou d'un seul geste.
+    if (!d && this.tool === 'aim' && this.start && this.hover && Math.hypot(this.hover.x - this.start.x, this.hover.y - this.start.y) * this.zoom > 20) { this.aim(this.hover); return; }
     if (d?.kind === 'pan') this.canvas.style.cursor = this.cursor();
     if (d?.kind === 'map') { this.canvas.style.cursor = this.cursor(); this.host.moveMap(0, 0, true); return; }
     if (d && d.kind !== 'pan' && d.began) { this.clampOpenings(); this.host.edited(true); }
@@ -324,16 +331,24 @@ export class Editor {
     else if (h && this.tool !== 'select' && this.tool !== 'map') {
       if (this.tool === 'window' || this.tool === 'door') { const hit = this.wallAt(h, 16 / z); if (hit && hit.w.kind !== 'obstacle') this.dot(X(hit.w.ax + ((hit.w.bx - hit.w.ax) * hit.s) / wallLength(hit.w)), Y(hit.w.ay + ((hit.w.by - hit.w.ay) * hit.s) / wallLength(hit.w)), 6); }
       else {
-        if (this.start) {
+        if (this.start && this.tool === 'aim') this.arrow(X(this.start.x), Y(this.start.y), X(h.x), Y(h.y));
+        else if (this.start) {
           ctx.strokeStyle = BLUE; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.beginPath(); ctx.moveTo(X(this.start.x), Y(this.start.y)); ctx.lineTo(X(h.x), Y(h.y)); ctx.stroke(); ctx.setLineDash([]);
           this.dot(X(this.start.x), Y(this.start.y), 4);
           if (this.tool !== 'scale') this.label(`${fmt(Math.hypot(h.x - this.start.x, h.y - this.start.y), 2)} m`, X((h.x + this.start.x) / 2), Y((h.y + this.start.y) / 2) - 16, BLUE);
         }
-        this.dot(X(h.x), Y(h.y), this.snapped ? 7 : 4);
+        if (this.tool !== 'aim' || !this.start) this.dot(X(h.x), Y(h.y), this.snapped ? 7 : 4);
       }
     }
   }
 
+  private arrow(x1: number, y1: number, x2: number, y2: number) {
+    const { ctx } = this, len = Math.hypot(x2 - x1, y2 - y1); if (len < 4) return;
+    const ux = (x2 - x1) / len, uy = (y2 - y1) / len, k = Math.min(16, len * 0.6);
+    ctx.strokeStyle = ctx.fillStyle = '#b3261e'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2 - ux * k * 0.8, y2 - uy * k * 0.8); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x2, y2); ctx.lineTo(x2 - ux * k - uy * k * 0.5, y2 - uy * k + ux * k * 0.5); ctx.lineTo(x2 - ux * k + uy * k * 0.5, y2 - uy * k - ux * k * 0.5); ctx.fill();
+    this.label(this.host.aimName(), x2 + ux * 24, y2 + uy * 18, '#b3261e', 700);
+  }
   /** Quadrillage aligné sur le nord réel, un mètre par case, avec l'axe nord-sud au milieu. */
   private drawNorthGrid(X: (n: number) => number, Y: (n: number) => number, W: number, H: number) {
     const p = this.host.project(), sc = this.host.scene(), { ctx, zoom: z } = this, g = sc?.rooms.length ? sc.grid : null, pl = p.plan;

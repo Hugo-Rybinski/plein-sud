@@ -41,6 +41,7 @@ label.check { flex-direction: row; justify-content: start; align-items: center; 
 .seg { display: inline-flex; } .seg button { border-radius: 0; margin-left: -1px; } .seg button:first-child { border-radius: 6px 0 0 6px; margin: 0; } .seg button:last-child { border-radius: 0 6px 6px 0; }
 .seg.wide { display: flex; margin-bottom: 10px; } .seg.wide button { flex: auto; padding-inline: 5px; font-size: 13px; }
 .north { display: flex; gap: 14px; align-items: center; margin-bottom: 8px; }
+#aim-box { margin-bottom: 16px; }
 #dial { width: 84px; flex: none; cursor: grab; touch-action: none; border-radius: 50%; }
 #dial .ring { fill: var(--ground); stroke: #b9c4d5; stroke-width: 1.5; } #dial .n { fill: #b3261e; } #dial .s { fill: #a9b4c6; } #dial text { fill: #b3261e; font: 700 13px system-ui; }
 

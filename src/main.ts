@@ -1,5 +1,5 @@
 import { type Opening, type Project, emptyProject, parseProject, sampleProject, wallLength } from './model';
-import { type DayMaps, type Field, PERIODS, type Room, type Scene, type Span, MARGIN, buildScene, hoursField, instantField, labelAt, luxField, outdoorHours, outdoorInstant, outdoorLight, outdoorSpans, pointSpans, roomSpans, skyField, spanHours } from './sim';
+import { type DayMaps, type Field, PERIODS, type Room, type Scene, type Span, MARGIN, buildScene, hoursField, instantField, northFrom, labelAt, luxField, outdoorHours, outdoorInstant, outdoorLight, outdoorSpans, pointSpans, roomSpans, skyField, spanHours } from './sim';
 import { type DaySun, type Sun, dayPosition, daySun, isDst, minuteAt, timezone } from './sun';
 import { Editor, type Selection, type Tool, fmt, isField } from './editor';
 import { type Mode, PERIOD_RGB, SUN_RGB, cssRamp, paintField, paintOutdoor, scale, setOutdoorScale } from './colors';
@@ -63,7 +63,11 @@ inp('dlg-i').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.pre
 const editor = new Editor($<HTMLCanvasElement>('#plan'), {
   project: () => p, scene: () => scene, overlay: () => (model ? null : overlay), sun: () => ({ now, path }), northGrid: () => grid, outer: () => (model ? null : outer), map: () => (mapOn && !model ? { geo: p, at: anchor(), contours } : null), moveMap,
   near: () => { if (!around?.solids.length || model) return null; const [dx, dy] = offset(p, aroundAt); return { solids: around.solids, at: anchor(), dx, dy }; },
-  brush: () => brush,
+  brush: () => brush, aimName,
+  aimed: (dx, dy) => {
+    turned = 0; $('#turned').textContent = ''; setNorth(northFrom(dx, dy, bearing), true); editor.setTool('select');
+    toast(L(`Nord réglé à ${p.north}° d'après votre flèche.`, `North set to ${p.north}° from your arrow.`));
+  },
   begin: snapshot,
   edited: (final) => { p.sample = false; geometry(final); if (final) props(); },
   selected: (s) => props(s), toolChanged: hint,
@@ -98,6 +102,9 @@ const editor = new Editor($<HTMLCanvasElement>('#plan'), {
     return mode === 'instant' ? (v > 0 ? L('Au soleil', 'In the sun') : L('À l\'ombre', 'In the shade')) : mode === 'lux' ? `${lux(v)} lux` : pointSpans(scene, day, x, y).map((s) => from(s.from, s.to)).join(', ') || L('Jamais au soleil', 'Never in the sun');
   },
 });
+/** Direction connue vers laquelle pointera la flèche, en degrés depuis le nord. */
+let bearing = 0;
+function aimName() { const o = $<HTMLSelectElement>('#aim-dir').selectedOptions[0]; return o?.value ? o.textContent! : `${bearing}°`; }
 const lux = (v: number) => fmt(v < 100 ? Math.round(v) : v < 1000 ? Math.round(v / 10) * 10 : Math.round(v / 100) * 100);
 
 function snapshot() { undo.push(JSON.stringify({ ...p, plan: p.plan ? { ...p.plan, src: '' } : null })); if (undo.length > 60) undo.shift(); $<HTMLButtonElement>('#undo').disabled = false; }
@@ -308,6 +315,7 @@ function props(s: Selection = editor.sel) {
 }
 function hint(t: Tool = editor.tool) {
   document.querySelectorAll<HTMLElement>('[data-tool]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tool === t)));
+  $('#aim').setAttribute('aria-pressed', String(t === 'aim' && tab === 'plan'));
   $('#forest').hidden = t !== 'forest' || tab !== 'plan';
   const chain = L('Cliquez pour poser les angles. Échap ou double-clic pour terminer.', 'Click to place corners. Press Esc or double-click to finish.');
   const T: Record<Tool, string> = {
@@ -315,6 +323,7 @@ function hint(t: Tool = editor.tool) {
     wall: chain, partition: chain, window: L('Cliquez sur un mur pour y poser une fenêtre.', 'Click a wall to add a window.'), door: L('Cliquez sur un mur pour y poser une porte.', 'Click a wall to add a door.'),
     obstacle: L('Cliquez deux points pour tracer ce qui fait de l\'ombre dehors : immeuble, haie, mur.', 'Click two points to draw something that casts a shadow outdoors: building, hedge, wall.'),
     forest: '',
+    aim: L(`Tracez sur le plan une flèche qui pointe vers : ${aimName()}.`, `Draw an arrow on the plan that points to: ${aimName()}.`),
     map: L('Glissez la carte pour amener votre maison sous le plan. Molette pour zoomer, « Tourner la maison » pour aligner.', 'Drag the map to bring your house under the plan. Scroll to zoom, “Turn the house” to align.'),
     scale: L('Cliquez deux points dont vous connaissez la distance réelle, par exemple les deux bouts d\'une cote.', 'Click two points whose real distance you know, such as both ends of a dimension line.'),
   };
@@ -327,7 +336,7 @@ function syncForm() {
   $('#gps-note').textContent = `${L('Heure locale :', 'Local time:')} ${timezone(p.lat, p.lon).replace(/_/g, ' ')}${isDst(p.date, timezone(p.lat, p.lon)) ? L(', heure d\'été', ', daylight saving') : ''}`;
   const n = ((p.north % 360) + 360) % 360; inp('north').value = String(Math.round(n)); $('#needle').setAttribute('transform', `rotate(${n})`); $('#dial').setAttribute('aria-valuenow', String(Math.round(n)));
   $('#plan-box').hidden = !p.plan; if (p.plan) inp('opacity').value = String(p.plan.opacity);
-  $('#model-box').hidden = !model; $('#tools').hidden = tab !== 'plan'; $('#zoom').hidden = false;
+  $('#model-box').hidden = !model; $('#aim-box').hidden = !!model; $('#tools').hidden = tab !== 'plan'; $('#zoom').hidden = false;
   levelBar();
   $('#osm').hidden = !mapOn && !nearOn; $('#contours').hidden = !mapOn; $('#contours').setAttribute('aria-pressed', String(contours)); $('#dem').hidden = !(mapOn && contours) && !nearOn; $('#near').setAttribute('aria-pressed', String(nearOn)); nearNote(); $('#map').setAttribute('aria-pressed', String(mapOn)); $('[data-tool=map]').hidden = !mapOn;
   const seasons = L('Printemps Été Automne Hiver', 'Spring Summer Autumn Winter').split(' '), y = p.date.slice(0, 4), S = p.lat >= 0 ? seasons : [...seasons.slice(2), ...seasons.slice(0, 2)], n365 = yearDays();
@@ -503,6 +512,12 @@ $('#sky').addEventListener('change', (e) => { p.sky = (e.target as HTMLSelectEle
 $('#reflect').addEventListener('change', (e) => { p.reflect = Number((e.target as HTMLSelectElement).value); persist(); geometry(true); });
 for (const k of ['ceiling', 'thickness', 'elevation'] as const) inp(k).addEventListener('change', () => { const e = inp(k), v = e.valueAsNumber; if (Number.isFinite(v)) p[k] = Math.min(Number(e.max), Math.max(Number(e.min), v)); e.value = String(p[k]); geometry(true); });
 function setNorth(v: number, final: boolean) { p.north = ((Math.round(v) % 360) + 360) % 360; syncForm(); geometry(final); groundMap(); }
+$('#aim-dir').addEventListener('change', (e) => { const v = (e.target as HTMLSelectElement).value; if (v) { bearing = Number(v); inp('aim-deg').value = v; } else inp('aim-deg').select(); hint(); });
+inp('aim-deg').addEventListener('change', () => {
+  const e = inp('aim-deg'); if (Number.isFinite(e.valueAsNumber)) bearing = ((Math.round(e.valueAsNumber) % 360) + 360) % 360;
+  e.value = String(bearing); $<HTMLSelectElement>('#aim-dir').value = bearing % 45 ? '' : String(bearing); hint();
+});
+$('#aim').addEventListener('click', async () => { if (editor.tool === 'aim' && tab === 'plan') { editor.setTool('select'); return; } if (tab !== 'plan') await setTab('plan'); editor.setTool('aim'); });
 inp('north').addEventListener('change', () => { if (Number.isFinite(inp('north').valueAsNumber)) setNorth(inp('north').valueAsNumber, true); else syncForm(); });
 {
   const d = $<SVGSVGElement>('#dial'); let on = false;

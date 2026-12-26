@@ -65,6 +65,7 @@ Anything displayed that depends on the date must go through both `live()` and `h
 - **Levels of a model.** They are found from the most common floor heights, so that stairs are not mistaken for a storey.
 - **Areas of a model.** Only areas under a roof are counted, without wall thickness or eaves.
 - **Playing dates.** `hold` says what stays fixed when the date changes: `clock` keeps the time, `sun` keeps the relative place between sunrise, solar noon and sunset. Clicking above the slider picks the first, below it the second. `sun` is the default, because a fixed time can fall at night in winter.
+- **North from an arrow.** The user picks a known bearing, then draws it on the plan; `northFrom` works out `north`. It is rounded to a degree, like the compass, and is not part of the drawing's undo history. The option is hidden with an imported model, which has no plan to draw on.
 - **Altitude.** Its effect on the strength of the sun was considered, then dropped at the user's request. Do not add it unless asked again.
 
 **Surroundings**

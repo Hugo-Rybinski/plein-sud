@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyProject, parseProject, sampleProject, type Project } from '../src/model';
-import { buildScene, hoursField, instantField, luxField, outdoorHours, pointSpans, roomSpans, skyField, spanHours, sunAtPoint, sunOutside } from '../src/sim';
+import { buildScene, hoursField, instantField, luxField, outdoorHours, pointSpans, roomSpans, skyField, spanHours, sunAtPoint, sunOutside, planDir, northFrom } from '../src/sim';
 import { Around, EMPTY_SITE, type Site, readBuildings, readRelief } from '../src/near';
 import { fromUnit, moved, toUnit } from '../src/osm';
 import { dayPosition, daySun, isDst, minuteAt, sunAt, timezone } from '../src/sun';
@@ -191,5 +191,11 @@ describe('simulation', () => {
     const p = sampleProject();
     expect(parseProject(JSON.parse(JSON.stringify(p)))).toEqual(p);
     expect(() => parseProject({ a: 1 })).toThrow();
+  });
+});
+
+describe('nord réglé par une flèche', () => {
+  it('retrouve le nord du plan à partir de n\'importe quelle direction connue', () => {
+    for (const north of [0, 15, 200, 345]) for (const b of [0, 90, 123, 270]) { const [dx, dy] = planDir((b * Math.PI) / 180, north); expect(Math.abs(((northFrom(dx * 3, dy * 3, b) - north + 540) % 360) - 180)).toBeLessThan(1e-6); }
   });
 });

@@ -17,6 +17,8 @@ const MAXG = 256;
 const gT = new Float64Array(MAXG), gIn = new Float64Array(MAXG), gOut = new Float64Array(MAXG), gLo = new Float64Array(MAXG), gHi = new Float64Array(MAXG), gTr = new Float64Array(MAXG), gTop = new Float64Array(MAXG);
 let gN = 0, gCap = 0;
 
+/** Nord du plan, en degrés, sachant qu'une flèche (dx, dy) du plan pointe vers l'azimut `bearing`, en degrés. */
+export const northFrom = (dx: number, dy: number, bearing: number) => ((((Math.atan2(dx, -dy) * 180) / Math.PI - bearing) % 360) + 360) % 360;
 export const planDir = (az: number, northDeg: number): [number, number] => {
   const a = az + (northDeg * Math.PI) / 180;
   return [Math.sin(a), -Math.cos(a)];
