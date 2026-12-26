@@ -462,7 +462,7 @@ function showTurn() { $('#turned').textContent = turned ? `${turned > 0 ? '+' : 
 $('#turn').addEventListener('click', (e) => { const d = Number((e.target as HTMLElement).dataset.turn); if (d) turnHouse(d); });
 // ---- Voisins et relief ----
 /** Le numéro change quand la source ou le contenu change, pour ne pas relire d'anciennes données. */
-const SITE = 'plein-sud-alentours-2'; localStorage.removeItem('plein-sud-alentours');
+const SITE = 'plein-sud-alentours-3'; for (const k of ['', '-2']) localStorage.removeItem('plein-sud-alentours' + k);
 let aroundAt: Geo = { lat: 0, lon: 0 }, siteAsk = 0;
 /** Message en cours, sous forme de fonction pour suivre un changement de langue. */
 let nearState = () => '';

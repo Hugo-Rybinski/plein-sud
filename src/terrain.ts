@@ -6,17 +6,37 @@ import { fmt } from './editor';
 export const DEM = 512;
 /** Jusqu'au zoom 12, tout le globe est couvert, par pas d'environ 30 m ; au-delà, seulement les pays qui publient mieux. */
 export const DEM_WORLD = 12, DEM_BEST = 17;
+/**
+ * Couleurs exactes d'une tuile. On évite le canevas : contre le pistage, Brave (et Safari ou Firefox en navigation privée)
+ * change au hasard quelques couleurs relues, et un cran de rouge vaut 256 m. order : place du rouge, 0 ou 2.
+ */
+async function pixels(blob: Blob): Promise<{ d: Uint8Array | Uint8ClampedArray; order: 0 | 2; exact: boolean }> {
+  if (typeof ImageDecoder !== 'undefined') try {
+    const dec = new ImageDecoder({ data: await blob.arrayBuffer(), type: blob.type || 'image/webp', colorSpaceConversion: 'none' }), f = (await dec.decode()).image;
+    try { if (f.codedWidth === DEM && /^(RGB|BGR)[AX]$/.test(f.format ?? '')) { const d = new Uint8Array(f.allocationSize()); await f.copyTo(d); if (d.length === DEM * DEM * 4) return { d, order: f.format!.startsWith('B') ? 2 : 0, exact: true }; } } finally { f.close(); dec.close(); }
+  } catch { /* format refusé : on passe par le canevas */ }
+  const im = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }), c = document.createElement('canvas'); c.width = c.height = DEM;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!; ctx.drawImage(im, 0, 0);
+  return { d: ctx.getImageData(0, 0, DEM, DEM).data, order: 0, exact: false };
+}
+/** Répare les points isolés décalés de 256 m par le navigateur, sans toucher au vrai relief. */
+export function unspike(h: Float32Array, n: number): Float32Array {
+  const out = h.slice();
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const c = j * n + i, near = [i ? h[c - 1] : NaN, i < n - 1 ? h[c + 1] : NaN, j ? h[c - n] : NaN, j < n - 1 ? h[c + n] : NaN].filter((v) => !Number.isNaN(v)).sort((a, b) => a - b), d = h[c] - (near[1] + near[near.length - 2]) / 2;
+    if (Math.abs(Math.abs(d) - 256) < 60) out[c] -= Math.sign(d) * 256;
+  }
+  return out;
+}
 /** Altitudes d'une tuile, en mètres, ou null si le lieu n'est pas couvert à ce zoom. */
 export async function loadHeights(z: number, x: number, y: number): Promise<Float32Array | null> {
   const n = 2 ** z, r = await fetch(`https://tiles.mapterhorn.com/${z}/${((x % n) + n) % n}/${y}.webp`, { signal: AbortSignal.timeout(25000) });
   // En pleine mer, il n'y a pas de tuile du tout.
   if (r.status === 404) return z > DEM_WORLD ? null : new Float32Array(DEM * DEM);
   if (!r.ok) throw new Error(`Relief ${r.status}`);
-  const im = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }), c = document.createElement('canvas'); c.width = c.height = DEM;
-  const ctx = c.getContext('2d', { willReadFrequently: true })!; ctx.drawImage(im, 0, 0);
-  const d = ctx.getImageData(0, 0, DEM, DEM).data, out = new Float32Array(DEM * DEM);
-  for (let i = 0; i < out.length; i++) out[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768;
-  return out;
+  const { d, order, exact } = await pixels(await r.blob()), out = new Float32Array(DEM * DEM);
+  for (let i = 0; i < out.length; i++) out[i] = d[i * 4 + order] * 256 + d[i * 4 + 1] + d[i * 4 + 2 - order] / 256 - 32768;
+  return exact ? out : unspike(out, DEM);
 }
 
 // ---- Tuiles gardées pour la carte ----
@@ -71,7 +91,8 @@ let last: { key: string; curves: Curve[]; every: number; full: boolean } | null 
  * px : pixels par mètre ; bold : grossissement des traits et des chiffres, pour la vue 3D.
  */
 export function drawContours(ctx: CanvasRenderingContext2D, g: Geo, view: { x0: number; y0: number; x1: number; y1: number }, px: number, bold = 1) {
-  const M = metersPerUnit(g.lat), u = toUnit(g), area = sector(g), z = Math.max(2, Math.min(finest.get(area) ?? DEM_BEST, Math.round(Math.log2((px * M) / DEM)))), n = 2 ** z, size = DEM * n;
+  // Un point d'altitude pour deux ou trois pixels : plus fin, on sauterait des points, et de petites boucles apparaîtraient au hasard.
+  const M = metersPerUnit(g.lat), u = toUnit(g), area = sector(g), z = Math.max(2, Math.min(finest.get(area) ?? DEM_BEST, Math.round(Math.log2((px * M) / DEM) - 1.5))), n = 2 ** z, size = DEM * n;
   // Grille calée sur le monde, pour que les courbes ne tremblent pas quand on déplace la carte.
   const cell = CELL / px / M, i0 = Math.floor((u.x + view.x0 / M) / cell), j0 = Math.floor((u.y + view.y0 / M) / cell), nx = Math.ceil((u.x + view.x1 / M) / cell) - i0 + 2, ny = Math.ceil((u.y + view.y1 / M) / cell) - j0 + 2;
   if (nx * ny > 250000) return;

@@ -94,6 +94,7 @@ Anything displayed that depends on the date must go through both `live()` and `h
 
 ## Pitfalls
 
+- Never read data back from a canvas. Against tracking, Brave changes a few colours at random (Safari and Firefox can too in private windows), and one step of red in an elevation tile is 256 m: contour lines then show tight rings, and the horizon and terrain are wrong. `pixels` in `terrain.ts` uses `ImageDecoder`; the canvas is only a fallback, followed by `unspike`. Chrome does not show the problem, so test in Brave.
 - Follow [OpenStreetMap](https://operations.osmfoundation.org/policies/tiles/)'s usage rules: visible credit, no bulk downloads. A request without a browser gets a refusal image.
 - Overpass is a shared service, sometimes slow or overloaded. A partial answer is shown but not kept.
 - In a hidden tab, the browser suspends drawing: wait for a frame before testing the framing.
