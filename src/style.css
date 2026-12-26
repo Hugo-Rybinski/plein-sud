@@ -6,7 +6,7 @@
 [hidden] { display: none !important; }
 body { margin: 0; height: 100dvh; display: grid; grid-template: "h h h" auto "l m r" minmax(0, 1fr) / 252px minmax(0, 1fr) 320px; background: var(--paper); }
 header { grid-area: h; display: flex; align-items: center; gap: 24px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-h1 { font-size: 20px; margin: 0; letter-spacing: -.02em; font-weight: 700; }
+h1 { display: flex; align-items: center; gap: 8px; font-size: 20px; margin: 0; letter-spacing: -.02em; font-weight: 700; }
 h2 { font-size: 14px; margin: 0 0 10px; font-weight: 700; }
 .actions { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
 #left { grid-area: l; border-right: 1px solid var(--line); overflow-y: auto; }
