@@ -6,7 +6,7 @@ import { Editor, type Selection, type Tool, fmt, isField } from './editor';
 import { type Mode, PERIOD_RGB, SUN_RGB, YEAR_TOP, cssRamp, paintField, paintOutdoor, scale, setOutdoorScale } from './colors';
 import { BELT_HALF, Around, EMPTY_SITE, REACH, type Site, fetchSite, offset } from './near';
 import { type Base, type Geo, mapPatch, moved, onTile, onTileFailure, resetTiles } from './osm';
-import { L, Notice, dayMonth, heading, lang, type Lang, monthName, setLang, translatePage } from './i18n';
+import { L, Notice, dayMonth, heading, lang, type Lang, monthName, monthShort, setLang, translatePage } from './i18n';
 import { drawContours, onHeightFailure, retryHeights } from './terrain';
 import { middle, only, samples, snap, type P } from './zones';
 import type { View3D, UpAxis } from './view3d';
@@ -543,6 +543,7 @@ function syncForm() {
   inp('doy').max = String(n365); inp('doy').value = String(doy());
   const label = dayMonth(p.date);
   $('#daylabel').textContent = label; inp('doy').setAttribute('aria-valuetext', label);
+  $('#months').innerHTML = MONTHS.map((_, m) => { const d = `${y}-${String(m + 1).padStart(2, '0')}-01`, name = monthName(m); return `<button data-d="${d}" style="left:${((doy(d) - 1) / (n365 - 1)) * 100}%" class="tick" aria-label="${dayMonth(d)}" title="${dayMonth(d)}" aria-pressed="${p.date === d}"><span class="long">${name}</span><span class="short">${monthShort(m)}</span><span class="one">${name[0].toUpperCase()}</span></button>`; }).join('');
   $('#seasons').innerHTML = ['03-20', '06-21', '09-22', '12-21'].map((d, i) => `<button data-d="${y}-${d}" style="left:${((doy(`${y}-${d}`) - 1) / (n365 - 1)) * 100}%" class="tick" title="${i % 2 ? 'Solstice' : L('Équinoxe', 'Equinox')}" aria-pressed="${p.date === `${y}-${d}`}">${S[i]}<b>${Number(d.slice(3))} ${L('mars juin sept. déc.', 'Mar Jun Sep Dec').split(' ')[i]}</b></button>`).join('');
   const len = day.always === 'day' ? 1440 : day.always === 'night' ? 0 : day.rise !== null && day.set !== null ? (day.set - day.rise + 1440) % 1440 : null;
   $('#daylen').textContent = day.always === 'day' ? L('Jour permanent', 'Midnight sun') : day.always === 'night' ? L('Nuit permanente', 'Polar night') : len === null ? '' : `${dur(len / 60)} ${L('de jour', 'of daylight')}`;
@@ -738,7 +739,7 @@ function moveTo(d: string) { p.date = d; dateChanged(); if (p.hold === 'sun') p.
 function setDate(d: string) { moveTo(d); syncForm(); persist(); live(); heavy(); }
 
 // ---- Écouteurs ----
-$('#seasons').addEventListener('click', (e) => { const d = (e.target as HTMLElement).closest<HTMLElement>('[data-d]')?.dataset.d; if (d) setDate(d); });
+for (const id of ['#months', '#seasons']) $(id).addEventListener('click', (e) => { const d = (e.target as HTMLElement).closest<HTMLElement>('[data-d]')?.dataset.d; if (d) setDate(d); });
 inp('date').addEventListener('change', () => (/^[12]\d{3}-\d\d-\d\d$/.test(inp('date').value) ? setDate(inp('date').value) : (inp('date').value = p.date)));
 inp('gps').addEventListener('change', () => {
   const m = inp('gps').value.trim().match(/^(-?\d+(?:[.,]\d+)?)\s*°?\s*([NSns])?\s*[,;\s]\s*(-?\d+(?:[.,]\d+)?)\s*°?\s*([EOWeow])?$/);
@@ -780,7 +781,7 @@ function showHold() {
   b.title = sun ? L('Quand la date change, l\'heure garde sa place entre lever, zénith et coucher. Cliquez pour inverser.', 'When the date changes, the time keeps its place between sunrise, solar noon and sunset. Click to switch.') : L('Quand la date change, l\'heure ne change pas. Cliquez pour inverser.', 'When the date changes, the clock time stays the same. Click to switch.');
 }
 function setHold(h: Project['hold']) { if (p.hold === h) return; p.hold = h; keepPlace(); persist(); showHold(); }
-const showHours = () => { $('#hours').innerHTML = '<i class="pin"></i>' + [0, 3, 6, 9, 12, 15, 18, 21].map((h) => `<span class="tick" style="left:${((h * 60) / 1439) * 100}%">${hour(h * 60)}</span>`).join(''); };
+const showHours = () => { $('#hours').innerHTML = '<i class="pin"></i>' + Array.from({ length: 24 }, (_, h) => `<span class="tick${h % 3 ? ' minor' : ''}" style="left:${((h * 60) / 1439) * 100}%"><span>${hour(h * 60)}</span></span>`).join(''); };
 $('#hold').addEventListener('click', () => setHold(p.hold === 'sun' ? 'clock' : 'sun'));
 {
   // Au-dessus de la barre, on fixe l'heure ; en dessous, la place du soleil. Saisir la pastille ne change pas ce choix.

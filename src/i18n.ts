@@ -15,6 +15,8 @@ export const locale = () => (lang === 'fr' ? 'fr-FR' : 'en-GB');
 /** Points cardinaux, dans l'ordre nord, est, sud, ouest. */
 export const compass = () => L('N E S O', 'N E S W').split(' ');
 export const heading = (deg: number) => (lang === 'fr' ? ['au nord', 'au nord-est', "à l'est", 'au sud-est', 'au sud', 'au sud-ouest', "à l'ouest", 'au nord-ouest'] : ['to the north', 'to the north-east', 'to the east', 'to the south-east', 'to the south', 'to the south-west', 'to the west', 'to the north-west'])[Math.round(deg / 45) % 8];
+/** Nom abrégé, sans le point : « janv », « Jan ». */
+export const monthShort = (m: number) => new Date(Date.UTC(2026, m, 15)).toLocaleDateString(locale(), { month: 'short', timeZone: 'UTC' }).replace('.', '');
 export const monthName = (m: number) => new Date(Date.UTC(2026, m, 15)).toLocaleDateString(locale(), { month: 'long', timeZone: 'UTC' });
 export const dayMonth = (iso: string) => new Date(iso + 'T12:00').toLocaleDateString(locale(), { day: 'numeric', month: 'long' });
 
