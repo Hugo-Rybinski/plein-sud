@@ -11,7 +11,7 @@ import type { DaySun, Sun } from './sun';
 export const REACH = 200;
 type Ring = [number, number][];
 export interface Building { /** Contours en latitude, longitude ; les cours intérieures sont des contours comme les autres. */ rings: Ring[]; h: number; /** Hauteur absente d'OpenStreetMap, donc supposée. */ guess: boolean }
-export interface Site { lat: number; lon: number; buildings: Building[]; /** Hauteur supposée des bâtiments sans donnée. */ typical: number; /** Hauteur de l'horizon en radians, tous les 2° depuis le nord vers l'est. */ horizon: number[]; altitude: number | null; /** Pente du terrain proche : mètres gagnés par mètre vers l'est et vers le sud. */ slope: [number, number]; /** Vrai une fois les bâtiments reçus, même s'il n'y en a aucun. */ listed: boolean; /** Terrain proche : voir readLand. */ land: number[] | null }
+export interface Site { lat: number; lon: number; buildings: Building[]; /** Hauteur supposée des bâtiments sans donnée. */ typical: number; /** Hauteur de l'horizon en radians, tous les 2° depuis le nord vers l'est. */ horizon: number[]; altitude: number | null; /** Pente du terrain proche : mètres gagnés par mètre vers l'est et vers le sud. */ slope: [number, number]; /** Vrai une fois les bâtiments reçus, même s'il n'y en a aucun. */ listed: boolean; /** Terrain proche : voir readLand. */ land: number[] | null; /** Terrain lointain : voir readFar. */ far: number[] | null }
 
 // ---- Bâtiments ----
 interface Element { type: string; tags?: Record<string, string>; geometry?: { lat: number; lon: number }[]; members?: { type: string; geometry?: { lat: number; lon: number }[] }[] }
@@ -93,9 +93,47 @@ export function readLand(h: Height): number[] {
   const o = h(0, 0);
   return Array.from({ length: LAND_N ** 2 }, (_, c) => Math.round((h((c % LAND_N) * LAND_STEP - REACH, Math.floor(c / LAND_N) * LAND_STEP - REACH) - o) * 10));
 }
+/**
+ * Terrain lointain, pour le paysage : des carrés de plus en plus grands autour du terrain proche, jusqu'à 25 km.
+ * Le premier suit exactement son bord ; chaque carré a le même nombre de points, donc le détail diminue avec la distance.
+ */
+export const FAR_RINGS = 124, FAR_N = 4 * (LAND_N - 1);
+const GROW = 1.04;
+/** Largeur du fondu entre les altitudes fines et celles du paysage. */
+const EDGE = 150;
+export const farReach = (ring: number) => REACH * GROW ** ring;
+/** Le terrain lointain se découpe en trois couronnes, chacune avec sa propre image de carte. */
+export const BELTS = [0, 41, 82, FAR_RINGS - 1];
+/** Demi-côté de l'image de carte de chaque couronne, en mètres. */
+export const BELT_HALF = BELTS.slice(1).map(farReach);
+/** Point k d'un carré de côté 2, en partant du coin nord-ouest vers l'est. */
+export function farPoint(k: number): [number, number] {
+  const n = LAND_N - 1, t = ((k % n) / n) * 2 - 1;
+  return ([[t, -1], [1, t], [-t, 1], [-1, -t]] as [number, number][])[Math.floor(k / n) % 4];
+}
+/** Hauteurs du terrain lointain en décimètres, dans le même repère que readLand : close, near et far sont de moins en moins fins. */
+export function readFar(close: Height, near: Height, far: Height): number[] {
+  const o = close(0, 0), out: number[] = [];
+  for (let j = 0; j < FAR_RINGS; j++) {
+    // Les trois sources ne donnent pas tout à fait la même altitude : on passe de l'une à l'autre en douceur.
+    const r = farReach(j), wide = Math.max(0, Math.min(1, (r - 3300) / 800)), fine = Math.max(0, 1 - (r - REACH) / EDGE);
+    for (let k = 0; k < FAR_N; k++) {
+      const [u, v] = farPoint(k), x = u * r, y = v * r, h = fine > 0 ? close(x, y) * fine + near(x, y) * (1 - fine) : (wide < 1 ? near(x, y) * (1 - wide) : 0) + (wide > 0 ? far(x, y) * wide : 0);
+      out.push(Math.round((h - o - (j ? (0.87 * (x * x + y * y)) / (2 * EARTH_R) : 0)) * 10));
+    }
+  }
+  return out;
+}
+/** Hauteur entre les points de readFar. */
+function beyond(h: Float32Array, x: number, y: number): number {
+  const r = Math.max(Math.abs(x), Math.abs(y)), n = LAND_N - 1, j = Math.max(0, Math.min(FAR_RINGS - 2, Math.floor(Math.log(r / REACH) / Math.log(GROW)))), f = Math.max(0, Math.min(1, (r - farReach(j)) / (farReach(j + 1) - farReach(j))));
+  const u = x / r, v = y / r, at = v === -1 ? (u + 1) / 2 : u === 1 ? 1 + (v + 1) / 2 : v === 1 ? 2 + (1 - u) / 2 : 3 + (1 - v) / 2, k = Math.floor(at * n), g = at * n - k;
+  const ring = (i: number) => h[i * FAR_N + (k % FAR_N)] * (1 - g) + h[i * FAR_N + ((k + 1) % FAR_N)] * g;
+  return ring(j) * (1 - f) + ring(j + 1) * f;
+}
 /** Télécharge les alentours demandés. Un des deux services peut manquer : on garde alors l'autre, et ce que `old` contenait déjà. */
 export async function fetchSite(g: Geo, want: { buildings: boolean; relief: boolean }, old: Site = { ...EMPTY_SITE, lat: g.lat, lon: g.lon }): Promise<{ site: Site; missing: ('buildings' | 'relief')[] }> {
-  const relief = () => Promise.all([terrain(g, 12, 4300), terrain(g, 9, 25500), terrain(g, 15, REACH + 5)]).then(([n, f, l]) => ({ ...readRelief(n, f), land: readLand(l) }));
+  const relief = () => Promise.all([terrain(g, 12, 4300), terrain(g, 9, 25500), terrain(g, 15, REACH + EDGE + 5)]).then(([n, f, l]) => ({ ...readRelief(n, f), land: readLand(l), far: readFar(l, n, f) }));
   const [b, r] = await Promise.allSettled([want.buildings ? fetchBuildings(g).then((v) => ({ ...v, listed: true })) : {}, want.relief ? relief() : {}]);
   const missing = [...(b.status === 'rejected' ? ['buildings' as const] : []), ...(r.status === 'rejected' ? ['relief' as const] : [])];
   if (missing.length === Number(want.buildings) + Number(want.relief)) throw new Error('Les alentours');
@@ -108,7 +146,7 @@ export function offset(a: Geo, b: Geo): [number, number] { const u = toUnit(a), 
 export interface Solid { rings: Ring[]; /** Bas et haut par rapport au sol de la maison. */ base: number; top: number; guess: boolean }
 /** Position et orientation de la maison dans son plan. */
 export interface Frame { x: number; y: number; north: number; /** Hauteur du sol extérieur dans le plan. */ ground: number; /** Points semés sur l'emprise de la maison. */ foot: [number, number][]; /** Arbres plantés au pinceau, en coordonnées du plan. */ trees?: Grove[]; /** Terrain en relief : le sol suit les altitudes. */ relief?: boolean }
-export const EMPTY_SITE: Site = { lat: 0, lon: 0, buildings: [], typical: 6, horizon: [], altitude: null, slope: [0, 0], listed: false, land: null };
+export const EMPTY_SITE: Site = { lat: 0, lon: 0, buildings: [], typical: 6, horizon: [], altitude: null, slope: [0, 0], listed: false, land: null, far: null };
 type Blocks = (x: number, y: number, h: number) => boolean;
 const RISE = 32;
 
@@ -133,7 +171,7 @@ export class Around {
   private step = 1.25; private n: number; private R: number;
   private shades = new Map<string, Float32Array>(); private rises = new Map<number, Float32Array>();
   /** Hauteur du sol par rapport à celui de la maison, aux points de readLand ; null si le terrain est supposé plat. */
-  readonly land: Float32Array | null = null; private min = 0;
+  readonly land: Float32Array | null = null; readonly far: Float32Array | null = null; private min = 0;
   private grounds: Float32Array | null = null;
   private last: { sun: Sun; fn: Blocks | null } | null = null;
 
@@ -142,10 +180,11 @@ export class Around {
     const foot = frame.foot.map(([x, y]) => this.toGeo(x, y)), S = 2 * REACH;
     this.R = reach + Math.max(4, ...foot.map(([x, y]) => Math.hypot(x, y))); this.n = Math.ceil((2 * this.R) / this.step) + 2;
     const raw = site.land?.length === LAND_N ** 2 ? Float32Array.from(site.land, (v) => v / 10) : null, spots = foot.length ? foot : [[0, 0] as [number, number]];
-    if (raw) { const o = spots.reduce((s, [x, y]) => s + between(raw, x, y), 0) / spots.length; for (let c = 0; c < raw.length; c++) raw[c] -= o; }
+    let level = 0;
+    if (raw) { const o = level = spots.reduce((s, [x, y]) => s + between(raw, x, y), 0) / spots.length; for (let c = 0; c < raw.length; c++) raw[c] -= o; }
     if (raw && frame.relief) {
       // La maison est posée sur une terrasse plane, raccordée en pente douce : son niveau exact par rapport au terrain n'est pas connu.
-      this.land = raw.slice();
+      this.land = raw.slice(); if (site.far?.length === FAR_RINGS * FAR_N) this.far = Float32Array.from(site.far, (v) => v / 10 - level);
       for (let c = 0; c < raw.length; c++) { const x = (c % LAND_N) * LAND_STEP - REACH, y = Math.floor(c / LAND_N) * LAND_STEP - REACH, d = Math.min(...spots.map(([a, b]) => Math.hypot(a - x, b - y))), t = Math.max(0, Math.min(1, (d - 4.5) / 6)); this.land[c] *= t * t * (3 - 2 * t); }
       for (let c = 0; c < S * S; c++) { this.top[c] = between(this.land, (c % S) + 0.5 - REACH, Math.floor(c / S) + 0.5 - REACH); this.min = Math.min(this.min, this.top[c]); }
     }
@@ -173,7 +212,7 @@ export class Around {
     for (const [x, y] of foot) for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) { const i = Math.floor(x + REACH) + u, j = Math.floor(y + REACH) + v; if (i >= 0 && j >= 0 && i < S && j < S) { this.top[j * S + i] = 0; this.solid[j * S + i] = 0; } }
     for (const v of this.top) if (v > this.max) this.max = v;
   }
-  private lift(x: number, y: number) { return this.land ? between(this.land, x, y) : 0; }
+  private lift(x: number, y: number) { return !this.land ? 0 : this.far && Math.max(Math.abs(x), Math.abs(y)) > REACH ? beyond(this.far, x, y) : between(this.land, x, y); }
   /** Hauteur du sol en un point du plan, par rapport au sol de la maison. */
   groundAt(x: number, y: number) { return this.land ? this.lift(...this.toGeo(x, y)) : 0; }
   private toGeo(x: number, y: number): [number, number] { const u = x - this.frame.x, v = y - this.frame.y; return [u * this.cos + v * this.sin, -u * this.sin + v * this.cos]; }

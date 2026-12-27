@@ -6,7 +6,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { ModelSim, isGlass } from './modelsim';
 import type { Sun } from './sun';
 import { L, Notice, compass } from './i18n';
-import { LAND_N, REACH, type Solid } from './near';
+import { BELTS, BELT_HALF, FAR_N, FAR_RINGS, LAND_N, REACH, type Solid, farPoint, farReach } from './near';
 import { roofSolid, wallTop } from './roof';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 
@@ -27,6 +27,7 @@ export class View3D {
   private outer: THREE.Mesh | null = null; private outerShape: { f: Field; geo: THREE.BufferGeometry } | null = null;
   private mapMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
   private land: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
+  private belts: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   private near: THREE.Group | null = null; private trees: THREE.Group | null = null;
   private pending = false; private roof: THREE.MeshStandardMaterial[] = []; private roofOn = false;
 
@@ -67,7 +68,13 @@ export class View3D {
     el.addEventListener('pointerup', (e) => { const p = this.press; this.press = null; if (this.mover && !this.held && p && Math.hypot(e.clientX - p.x, e.clientY - p.y) <= 5) { this.putAt(e); return; } if (!this.tracer || !p || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 5) return; const a = this.aim(e); if (a) this.tracer.click(a.q, a.tol); });
   }
   private resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); this.render(); }
-  render() { if (this.pending) return; this.pending = true; requestAnimationFrame(() => { this.pending = false; if (this.host.clientWidth) this.renderer.render(this.scene, this.cam); }); }
+  /** Le premier plan le plus proche dépend du recul : trop près, le relief lointain manquerait de précision et scintillerait. */
+  private lens() {
+    const near = Math.max(0.05, Math.min(5, this.cam.position.distanceTo(this.ctl.target) * 0.01)), far = this.belts.length ? 80000 : 2000;
+    if (this.cam.far === far && Math.abs(near / this.cam.near - 1) < 0.1) return;
+    this.cam.near = near; this.cam.far = far; this.cam.updateProjectionMatrix();
+  }
+  render() { if (this.pending) return; this.pending = true; requestAnimationFrame(() => { this.pending = false; if (this.host.clientWidth) this.lens(), this.renderer.render(this.scene, this.cam); }); }
 
   fit() {
     const c = this.box.getCenter(new THREE.Vector3()), r = Math.max(4, this.box.getSize(new THREE.Vector3()).length() / 2);
@@ -86,12 +93,12 @@ export class View3D {
     return this.ray(e).ray.intersectBox(this.box.clone().expandByScalar(m), new THREE.Vector3());
   }
   private putAt(e: PointerEvent) {
-    const q = this.ray(e).intersectObject(this.land ?? this.ground)[0]?.point; if (!q) return;
+    const q = this.ray(e).intersectObjects(this.land ? [this.land, ...this.belts] : [this.ground])[0]?.point; if (!q) return;
     const c = this.box.getCenter(new THREE.Vector3()), x = q.x - c.x, z = q.z - c.z; this.slide(x, z); this.mover?.(x, z);
   }
   /** Avance la maison de (dx, dz) à l'écran. Elle reste à l'origine de la scène : c'est le terrain et la caméra qui reculent ensemble. */
   slide(dx: number, dz: number) {
-    for (const o of [this.mapMesh, this.land, this.near, this.trees, this.cam, ...this.house.children.filter((c) => c.userData.fixed)]) if (o) { o.position.x -= dx; o.position.z -= dz; }
+    for (const o of [this.mapMesh, this.land, ...this.belts, this.near, this.trees, this.cam, ...this.house.children.filter((c) => c.userData.fixed)]) if (o) { o.position.x -= dx; o.position.z -= dz; }
     this.ctl.target.x -= dx; this.ctl.target.z -= dz; this.slid.x += dx; this.slid.z += dz; this.ctl.update(); this.render();
   }
   /** Recul du terrain depuis qu'il a été posé. */
@@ -131,8 +138,8 @@ export class View3D {
 
   /** Hauteur du terrain plat, qui sert aussi de niveau zéro au terrain en relief. */
   private level = -0.03;
-  /** Terrain en relief autour du point (x, z), ou null pour un sol plat. Le grand disque passe alors dessous, en arrière-plan. */
-  setLand(h: Float32Array | null, x = 0, z = 0, north = 0, lift: (x: number, z: number) => number = () => 0) {
+  /** Terrain en relief autour du point (x, z), et paysage au loin ; null pour un sol plat. Sans paysage, le grand disque passe dessous, en arrière-plan. */
+  setLand(h: Float32Array | null, far: Float32Array | null, x = 0, z = 0, north = 0, lift: (x: number, z: number) => number = () => 0) {
     // La carte épouse le terrain : elle est à reposer s'il change.
     if (this.land || h) this.dropMap();
     if (this.land) { this.scene.remove(this.land); this.land.geometry.dispose(); this.land.material.dispose(); this.land = null; }
@@ -143,16 +150,47 @@ export class View3D {
       this.land = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#c3cfba', roughness: 1, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 4 }));
       this.land.receiveShadow = this.land.castShadow = true; this.land.position.set(x, this.level, z); this.land.rotation.y = (-north * Math.PI) / 180; this.scene.add(this.land);
     }
+    this.setFar(h && far, x, z, north);
     this.slid = { x: 0, z: 0 }; this.lift = lift; this.settle(h ? Math.min(...h) : 0); this.surface(); this.render();
   }
+  private setFar(h: Float32Array | null, x: number, z: number, north: number) {
+    for (const m of this.belts) { this.scene.remove(m); m.geometry.dispose(); m.material.map?.dispose(); m.material.dispose(); }
+    this.belts = []; this.ground.visible = !h; this.ctl.maxDistance = h ? 9000 : Infinity;
+    // La brume adoucit les lointains et cache la fin du terrain ; elle ne touche pas la maison.
+    this.scene.fog = h ? new THREE.Fog(this.scene.background instanceof THREE.Color ? this.scene.background : '#cfe0f2', 4000, 27000) : null;
+    if (!h) return;
+    const xy = Array.from({ length: FAR_N }, (_, k) => farPoint(k)), pos = new Float32Array(h.length * 3), all = new THREE.BufferGeometry();
+    for (let j = 0, c = 0; j < FAR_RINGS; j++) { const r = farReach(j); for (const [a, b] of xy) { pos[c * 3] = a * r; pos[c * 3 + 1] = h[c]; pos[c * 3 + 2] = b * r; c++; } }
+    const faces = (a: number, b: number) => { const out: number[] = []; for (let j = a; j < b; j++) for (let k = 0; k < FAR_N; k++) { const p = j * FAR_N + k, q = j * FAR_N + ((k + 1) % FAR_N); out.push(p, q, p + FAR_N, q, q + FAR_N, p + FAR_N); } return out; };
+    all.setAttribute('position', new THREE.BufferAttribute(pos, 3)); all.setIndex(faces(0, FAR_RINGS - 1)); all.computeVertexNormals();
+    this.belts = BELT_HALF.map((half, i) => {
+      const a = BELTS[i] * FAR_N, b = (BELTS[i + 1] + 1) * FAR_N, geo = new THREE.BufferGeometry(), uv = new Float32Array((b - a) * 2);
+      for (let c = a; c < b; c++) { uv[(c - a) * 2] = 0.5 + pos[c * 3] / (2 * half); uv[(c - a) * 2 + 1] = 0.5 - pos[c * 3 + 2] / (2 * half); }
+      geo.setAttribute('position', new THREE.BufferAttribute(pos.slice(a * 3, b * 3), 3)); geo.setAttribute('normal', new THREE.BufferAttribute((all.attributes.normal.array as Float32Array).slice(a * 3, b * 3), 3)); geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      geo.setIndex(faces(0, BELTS[i + 1] - BELTS[i]));
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#c3cfba', roughness: 1 }));
+      m.position.set(x, this.level, z); m.rotation.y = (-north * Math.PI) / 180; this.scene.add(m); return m;
+    });
+  }
+  /** Habille une couronne du terrain lointain avec la carte, ou lui rend sa couleur unie. */
+  setFarMap(i: number, canvas: HTMLCanvasElement | null) {
+    const m = this.belts[i]?.material; if (!m) return;
+    if (canvas && m.map) m.map.needsUpdate = true;
+    else if (canvas) { m.map = new THREE.CanvasTexture(canvas); m.map.colorSpace = THREE.SRGBColorSpace; m.map.anisotropy = 8; m.needsUpdate = true; }
+    else if (m.map) { m.map.dispose(); m.map = null; m.needsUpdate = true; }
+    m.color.set(canvas ? '#ffffff' : '#c3cfba'); this.render();
+  }
+  get hasFar() { return this.belts.length > 0; }
   private low = 0; private lift: (x: number, z: number) => number = () => 0;
-  /** Garde la caméra au-dessus du terrain, sinon on passe sous la montagne en tournant. */
+  /** Garde la caméra au-dessus du terrain, sinon on passe sous la montagne en tournant ; de loin, garde aussi la maison en vue par-dessus les collines. */
   private surface() {
     if (!this.land) return;
-    const c = this.cam.position, y = this.level + this.lift(c.x + this.slid.x, c.z + this.slid.z) + 2;
+    const c = this.cam.position, t = this.ctl.target, d = c.distanceTo(t), at = (f: number) => this.level + this.lift(t.x + (c.x - t.x) * f + this.slid.x, t.z + (c.z - t.z) * f + this.slid.z);
+    let y = at(1) + 2;
+    if (d > 200) for (let f = 0.1; f <= 1; f += 0.05) y = Math.max(y, t.y + (at(f) + d * 0.02 * f - t.y) / f);
     if (c.y < y - 0.01) { c.y = y; this.ctl.update(); }
   }
-  private settle(low = this.low) { this.low = low; this.ground.position.y = this.level + (this.land ? low - 0.5 : 0); if (this.land) this.land.position.y = this.level; }
+  private settle(low = this.low) { this.low = low; this.ground.position.y = this.level + (this.land ? low - 0.5 : 0); for (const m of [this.land, ...this.belts]) if (m) m.position.y = this.level; }
   /** Pose la carte au sol, centrée sur le point (x, z) et tournée vers le nord. À rappeler quand le dessin de la carte change. */
   setMap(canvas: HTMLCanvasElement | null, half = 0, x = 0, z = 0, north = 0) {
     if (this.land) this.land.material.color.set(canvas ? '#ffffff' : '#c3cfba');
@@ -336,7 +374,7 @@ export class View3D {
     this.light.color.set('#fff1d6').lerp(new THREE.Color('#ff9d4a'), low * 0.8);
     this.hemi.intensity = flat ? 3 : up ? 2.4 - 0.5 * s : 0.5;
     const night = new THREE.Color('#1c2740'), dayC = new THREE.Color('#cfe0f2'), dusk = new THREE.Color('#efd3b8');
-    this.scene.background = !up ? night : dayC.lerp(dusk, low * 0.7);
+    this.scene.background = !up ? night : dayC.lerp(dusk, low * 0.7); this.scene.fog?.color.copy(this.scene.background as THREE.Color);
     clear(this.sunG);
     const R = r * 1.45, at = (q: Sun) => c.clone().setY(0).addScaledVector(ModelSim.dir(q, p.north), R);
     if (path.length > 1) this.sunG.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(path.map(at)), 80, r * 0.009, 6), new THREE.MeshBasicMaterial({ color: '#f0a020' })));

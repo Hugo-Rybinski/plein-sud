@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { emptyProject, parseProject, sampleProject, type Project } from '../src/model';
 import { buildScene, hoursField, instantField, luxField, outdoorHours, pointSpans, roomSpans, skyField, spanHours, sunAtPoint, sunOutside, planDir, northFrom } from '../src/sim';
-import { Around, EMPTY_SITE, type Site, readBuildings, readLand, readRelief } from '../src/near';
+import { Around, EMPTY_SITE, type Site, readBuildings, readFar, readLand, readRelief } from '../src/near';
 import { fromUnit, moved, toUnit } from '../src/osm';
 import { dayPosition, daySun, isDst, minuteAt, sunAt, timezone } from '../src/sun';
 
@@ -152,6 +152,12 @@ describe('simulation', () => {
       expect(a.horizon(90 * D) / D).toBeGreaterThan(8); expect(a.horizon(270 * D)).toBe(0);
       expect(a.hidden({ az: 90 * D, alt: 5 * D })).toBe(true); expect(a.hidden({ az: 270 * D, alt: 5 * D })).toBe(false);
       expect(readRelief((x) => x * 0.1, () => 0).slope[0]).toBeCloseTo(0.1, 5);
+    });
+    it('prolonge le terrain au loin sans marche, avec la courbure de la Terre', () => {
+      const plane = (x: number, y: number) => 500 + 0.1 * x - 0.05 * y, up = site({ land: readLand(plane), far: readFar(plane, (x, y) => plane(x, y) + 7, plane) }), a = new Around(up, here, { ...frame, relief: true }, 30), o = a.groundAt(0, 150) + 7.5;
+      // Juste avant et juste après le bord, malgré les 7 m d'écart entre les deux sources.
+      for (const [x, y] of [[199, 60], [201, 60], [-201, -90], [30, 201], [-150, -201]]) expect(a.groundAt(x, y) - o).toBeCloseTo(0.1 * x - 0.05 * y, 0);
+      expect(Math.abs(a.groundAt(10000, 3000) - o - 850 + (0.87 * 109e6) / (2 * 6371000))).toBeLessThan(1);
     });
     it('fait suivre au sol les pentes du terrain, avec une terrasse sous la maison', () => {
       const up = site({ land: readLand((_, y) => 200 - 0.5 * y) }), a = new Around(up, here, { ...frame, relief: true }, 30);

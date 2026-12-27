@@ -4,7 +4,7 @@ import { type DayMaps, type Field, PERIODS, type Room, type Scene, type Span, MA
 import { type DaySun, type Sun, dayPosition, daySun, isDst, minuteAt, timezone } from './sun';
 import { Editor, type Selection, type Tool, fmt, isField } from './editor';
 import { type Mode, PERIOD_RGB, SUN_RGB, cssRamp, paintField, paintOutdoor, scale, setOutdoorScale } from './colors';
-import { Around, EMPTY_SITE, REACH, type Site, fetchSite, offset } from './near';
+import { BELT_HALF, Around, EMPTY_SITE, REACH, type Site, fetchSite, offset } from './near';
 import { type Base, type Geo, mapPatch, moved, onTile, onTileFailure, resetTiles } from './osm';
 import { L, Notice, dayMonth, heading, lang, type Lang, monthName, setLang, translatePage } from './i18n';
 import { drawContours, onHeightFailure, retryHeights } from './terrain';
@@ -467,7 +467,7 @@ function showTurn() { $('#turned').textContent = turned ? `${turned > 0 ? '+' : 
 $('#turn').addEventListener('click', (e) => { const d = Number((e.target as HTMLElement).dataset.turn); if (d) turnHouse(d); });
 // ---- Voisins et relief ----
 /** Le numéro change quand la source ou le contenu change, pour ne pas relire d'anciennes données. */
-const SITE = 'plein-sud-alentours-3'; for (const k of ['', '-2']) localStorage.removeItem('plein-sud-alentours' + k);
+const SITE = 'plein-sud-alentours-4'; for (const k of ['', '-2', '-3']) localStorage.removeItem('plein-sud-alentours' + k);
 let aroundAt: Geo = { lat: 0, lon: 0 }, siteAsk = 0;
 /** Message en cours, sous forme de fonction pour suivre un changement de langue. */
 let nearState = () => '';
@@ -489,7 +489,7 @@ function placeAround() {
   if (view?.model) view.model.around = model ? around : null;
   drawNear(); nearNote();
 }
-function drawNear() { const a = model ? { x: 0, y: 0 } : anchor(); view?.setLand(around?.land ?? null, a.x, a.y, p.north, (x, y) => around?.groundAt(x, y) ?? 0); groundMap(); view?.setNear(around?.solids ?? null, a.x, a.y, p.north); const o = anchor(); view?.setTrees(p.forest, a.x - o.x, a.y - o.y, (x, y) => around?.groundAt(x, y) ?? 0); }
+function drawNear() { const a = model ? { x: 0, y: 0 } : anchor(); view?.setLand(around?.land ?? null, around?.far ?? null, a.x, a.y, p.north, (x, y) => around?.groundAt(x, y) ?? 0); groundMap(); view?.setNear(around?.solids ?? null, a.x, a.y, p.north); const o = anchor(); view?.setTrees(p.forest, a.x - o.x, a.y - o.y, (x, y) => around?.groundAt(x, y) ?? 0); }
 function horizonNote(alt: number, top: number, az: number, lost: number) {
   const a = fmt(alt), t = fmt(top, 1), way = heading(az);
   return L(`Altitude ${a} m. L'horizon monte jusqu'à ${t}° ${way} : à cette date, le relief retire ${lost ? `${lost} min` : 'moins de 2 min'} de soleil.`, `Elevation ${a} m. The horizon rises to ${t}° ${way}: on this date, terrain takes away ${lost ? `${lost} min` : 'less than 2 min'} of sun.`);
@@ -544,12 +544,24 @@ function anchor() {
   const xs = w.flatMap((v) => [v.ax, v.bx]), ys = w.flatMap((v) => [v.ay, v.by]);
   return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
 }
-const patch = document.createElement('canvas'); patch.width = patch.height = 2048;
+const sheet = (n: number) => { const c = document.createElement('canvas'); c.width = c.height = n; return c; };
+const patch = sheet(2048);
+/** Images de carte du paysage, créées au premier besoin. */
+let farSheets: HTMLCanvasElement[] = [], farT = 0;
+function farMap() {
+  if (farT || !view?.hasFar) return;
+  farT = window.setTimeout(() => {
+    farT = 0; if (!view?.hasFar || !mapOn || tab !== '3d') return;
+    if (!farSheets.length) farSheets = [sheet(2048), sheet(1024), sheet(1024)];
+    BELT_HALF.forEach((half, i) => { mapPatch(farSheets[i], p, half, base, contours ? (c, seen, px) => drawContours(c, p, seen, px, 2, base === 'photo') : undefined); view!.setFarMap(i, farSheets[i]); });
+  }, 250);
+}
 let patchT = 0;
 /** Redessine le sol de la vue 3D ; regroupe les tuiles qui arrivent en rafale. */
 function groundMap() {
   if (!view) return;
-  if (!mapOn) { view.setMap(null); return; }
+  if (!mapOn) { view.setMap(null); for (let i = 0; i < 3; i++) view.setFarMap(i, null); return; }
+  farMap();
   clearTimeout(patchT);
   patchT = window.setTimeout(() => { if (!view || !mapOn || tab !== '3d') return; const a = model ? { x: 0, y: 0 } : anchor(), half = around?.land ? REACH : 120; mapPatch(patch, p as Geo, half, base, contours ? (c, seen, px) => drawContours(c, p, seen, px, around?.land ? 2 : 3, base === 'photo') : undefined); view.setMap(patch, half, a.x, a.y, p.north); }, 60);
 }

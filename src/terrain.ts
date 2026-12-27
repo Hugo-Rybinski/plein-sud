@@ -85,7 +85,8 @@ export function trace(h: Float32Array, nx: number, ny: number, every: number): C
 export function spacing(slope: number, px: number): number { const want = (22 / px) * slope; return [1, 2, 5, 10, 20, 50, 100, 200, 500].find((v) => v >= want) ?? 1000; }
 
 const CELL = 7;
-let last: { key: string; curves: Curve[]; every: number; full: boolean } | null = null;
+/** Derniers tracés : la vue 3D en demande plusieurs, à des échelles différentes. */
+const drawn = new Map<string, { curves: Curve[]; every: number; full: boolean }>();
 /**
  * Dessine les courbes dans le même repère que drawMap : mètres autour de g, nord en haut.
  * px : pixels par mètre ; bold : grossissement des traits et des chiffres, pour la vue 3D ; photo : traits clairs, lisibles sur une photo.
@@ -97,7 +98,8 @@ export function drawContours(ctx: CanvasRenderingContext2D, g: Geo, view: { x0: 
   const cell = CELL / px / M, i0 = Math.floor((u.x + view.x0 / M) / cell), j0 = Math.floor((u.y + view.y0 / M) / cell), nx = Math.ceil((u.x + view.x1 / M) / cell) - i0 + 2, ny = Math.ceil((u.y + view.y1 / M) / cell) - j0 + 2;
   if (nx * ny > 250000) return;
   const key = [z, cell, i0, j0, nx, ny].join();
-  if (last?.key !== key || !last.full) {
+  let last = drawn.get(key);
+  if (!last?.full) {
     let full = true, tx = NaN, ty = NaN, tile: Float32Array | null = null;
     const at = (i: number, j: number) => {
       const a = Math.floor(i / DEM), b = Math.floor(j / DEM);
@@ -114,7 +116,8 @@ export function drawContours(ctx: CanvasRenderingContext2D, g: Geo, view: { x0: 
     let sum = 0, m = 0; const step = CELL / px;
     for (let j = 0; j + 1 < ny; j += 3) for (let i = 0; i + 1 < nx; i += 3) { const c = j * nx + i, s = Math.hypot(h[c + 1] - h[c], h[c + nx] - h[c]) / step; if (s >= 0) { sum += s; m++; } }
     const every = spacing(m ? sum / m : 0, px);
-    last = { key, every, full, curves: trace(h, nx, ny, every) };
+    drawn.delete(key); drawn.set(key, (last = { every, full, curves: trace(h, nx, ny, every) }));
+    if (drawn.size > 6) drawn.delete(drawn.keys().next().value!);
   }
   const { curves, every } = last, X = (i: number) => ((i0 + i) * cell - u.x) * M, Y = (j: number) => ((j0 + j) * cell - u.y) * M, tags: { x: number; y: number; a: number; t: string }[] = [];
   ctx.save(); ctx.lineCap = 'round'; ctx.strokeStyle = photo ? '#ffe08a' : '#8f5321';
