@@ -54,6 +54,7 @@ Everything is computed in the browser; plans and models are never sent anywhere.
 | Option | Service | Receives |
 |---|---|---|
 | Map | tile.openstreetmap.org | The area shown |
+| Satellite | data.geopf.fr (IGN photos), tiles.maps.eox.at (Sentinel-2) | The area shown |
 | Contour lines | tiles.mapterhorn.com (elevations) | The area shown |
 | Neighbours and horizon | overpass-api.de (buildings) | The coordinates, to within a metre |
 | Neighbours and horizon, 3D terrain | tiles.mapterhorn.com (elevations) | The area, to within a few kilometres |
