@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { sampleProject } from '../src/model';
 import { buildScene, floorSun, lightProbe, luxField, skyField } from '../src/sim';
+import { next21 } from '../src/sun';
 import { brightShare, floorYear, inSeason, lightYear, luxAt, typeDays, yearSheet } from '../src/year';
 
 const finish = <T,>(g: Generator<number, T>): T => { let r = g.next(); while (!r.done) r = g.next(); return r.value; };
@@ -31,4 +32,8 @@ describe("lumière sur l'année", () => {
     const d = typeDays('2026', 88, 15), l = finish(lightYear(d, probe)), sh = yearSheet('2026', 88, 15);
     expect(brightShare(l.get('house')!.clear, d, 'winter', 88)).toBeNull(); expect(luxAt(sh, d, l.get('house')!.clear, 172, 60)).toBeGreaterThan(0);
   });
+});
+
+it('passe au 21 suivant et boucle sur la même année', () => {
+  expect(['2026-04-03', '2026-04-21', '2026-12-27', '2026-12-21'].map(next21)).toEqual(['2026-04-21', '2026-05-21', '2026-12-21', '2026-01-21']);
 });

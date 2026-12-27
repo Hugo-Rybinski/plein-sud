@@ -67,7 +67,7 @@ label.check { flex-direction: row; justify-content: start; align-items: center; 
 #daytrack { cursor: pointer; touch-action: none; user-select: none; } #daytrack .marks { transition: opacity .15s; } #daytrack[data-hold="clock"] #marks, #daytrack[data-hold="sun"] #hours { opacity: .55; } #daytrack[data-hold="clock"] #hours { color: var(--ink); font-weight: 700; } #daytrack .marks:hover { opacity: 1; }
 /* Flèche qui relie le curseur à la rangée qui le tient. */
 #daytrack .pin { position: absolute; width: 0; height: 0; border: 5px solid transparent; z-index: 1; pointer-events: none; } #hours .pin { bottom: -3px; border-top-color: #8a4b00; } #marks .pin { top: -3px; border-bottom-color: #8a4b00; } #daytrack[data-hold="clock"] #marks .pin, #daytrack[data-hold="sun"] #hours .pin { display: none; }
-#hold { min-height: 0; padding: 1px 8px; margin-top: 3px; font-size: 12px; }
+#hold, #by-month { min-height: 0; padding: 1px 8px; margin-top: 3px; font-size: 12px; }
 .marks.tight .rise { translate: -100% 0; } .marks.tight .set { translate: 0 0; }
 .marks button { min-height: 0; padding: 0 4px; line-height: 1.2; border: 0; background: none; font-size: 12.5px; color: var(--soft); } .marks button:hover { color: var(--ink); text-decoration: underline; } .marks button[aria-pressed="true"] { color: var(--ink); font-weight: 700; }
 .opts { display: flex; flex-wrap: wrap; gap: 4px; }

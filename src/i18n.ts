@@ -47,7 +47,7 @@ export const PAGE: Record<string, string> = {
   'Pinceau de forêt': 'Forest brush', 'Repassez avec une autre hauteur pour remplacer les arbres': 'Paint again with another height to replace the trees',
   Planter: 'Plant', Effacer: 'Erase', 'Hauteur des arbres': 'Tree height', 'Hauteur des arbres en mètres': 'Tree height in metres', Pinceau: 'Brush', 'Largeur du pinceau en mètres': 'Brush width in metres', 'Tout effacer': 'Clear all',
   'Plan de la maison': 'House plan', Zoomer: 'Zoom in', Dézoomer: 'Zoom out', Cadrer: 'Fit', "© les contributeurs d'OpenStreetMap": '© OpenStreetMap contributors',
-  Lire: 'Play', 'Lire la journée': 'Play the day', "Lire l'année": 'Play the year', 'Heure de la journée': 'Time of day', "Jour de l'année": 'Day of the year',
+  Lire: 'Play', 'Lire la journée': 'Play the day', "Lire l'année": 'Play the year', 'Le 21 du mois': '21st of the month', "Lire la journée entière du 21 de chaque mois, un mois après l'autre": 'Play the whole day of the 21st of each month, one month after another', 'Heure de la journée': 'Time of day', "Jour de l'année": 'Day of the year',
   'Cliquez ici pour garder la même heure quand la date change': 'Click here to keep the same clock time when the date changes', 'Cliquez ici pour suivre le soleil quand la date change': 'Click here to follow the sun when the date changes',
   Résultats: 'Results', 'Afficher au sol': 'Show on the floor', 'Donnée affichée': 'Data shown', Soleil: 'Sun', Heures: 'Hours', Moments: 'Times', Luminosité: 'Light', Année: 'Year',
 };

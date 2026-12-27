@@ -51,6 +51,11 @@ export function dayStart(date: string, tz: string): number {
   return noon - 43200000 - offsetMin(tz, noon) * 60000;
 }
 
+/** Le 21 du mois, ou celui du mois suivant si la date est déjà un 21 ; après décembre, on revient en janvier de la même année. */
+export function next21(date: string): string {
+  const [y, m, d] = date.split('-');
+  return `${y}-${String(d === '21' ? (Number(m) % 12) + 1 : Number(m)).padStart(2, '0')}-21`;
+}
 export interface DaySun { rise: number | null; set: number | null; always: 'day' | 'night' | null; /** Minute où le soleil est au plus haut. */ noon: number; at: (min: number) => Sun }
 
 /** Demi-journée qui sert d'échelle : du zénith au lever ou au coucher. Null s'il n'y a ni l'un ni l'autre. */

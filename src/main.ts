@@ -1,7 +1,7 @@
 import { roofHeights, roofSolid } from './roof';
 import { type Opening, type Project, ROOF_SHAPES, type Zone, emptyProject, parseProject, sampleProject, uid, wallLength } from './model';
 import { type DayMaps, type Field, PERIODS, type Room, type Scene, type Span, MARGIN, buildScene, floorSun, hoursField, instantField, northFrom, planDir, labelAt, lightProbe, luxField, outdoorHours, outdoorInstant, outdoorLight, outdoorSpans, pointSpans, roomSpans, skyField, spanHours } from './sim';
-import { type DaySun, type Sun, dayPosition, daySun, isDst, minuteAt, timezone } from './sun';
+import { type DaySun, type Sun, dayPosition, daySun, isDst, minuteAt, next21, timezone } from './sun';
 import { Editor, type Selection, type Tool, fmt, isField } from './editor';
 import { type Mode, PERIOD_RGB, SUN_RGB, YEAR_TOP, cssRamp, paintField, paintOutdoor, scale, setOutdoorScale } from './colors';
 import { BELT_HALF, Around, EMPTY_SITE, REACH, type Site, fetchSite, offset } from './near';
@@ -802,11 +802,13 @@ $('#hold').addEventListener('click', () => setHold(p.hold === 'sun' ? 'clock' : 
 function setMinutes(m: number) { stop(); p.minutes = m; keepPlace(); persist(); time(); if (model && !still()) results(); }
 inp('minutes').addEventListener('input', () => setMinutes(Number(inp('minutes').value)));
 $('#marks').addEventListener('click', (e) => { const m = (e.target as HTMLElement).closest<HTMLElement>('[data-min]')?.dataset.min; if (m) { setHold('sun'); setMinutes(Number(m)); } });
-let playing = 0, playingYear = false;
-function stop() { if (!playing) return; cancelAnimationFrame(playing); playing = 0; $('#play').textContent = $('#play-year').textContent = L('Lire', 'Play'); if (!playingYear) keepPlace(); persist(); if (playingYear) heavy(); else if (model) results(); playingYear = false; }
+let playing = 0, playingYear = false, byMonth = false;
+/** Début et fin de la journée à lire, en minutes. */
+const dayEnds = () => { const a = day.rise ?? 0; return [a, day.set !== null && day.set > a ? day.set : 1435]; };
+function stop() { if (!playing) return; cancelAnimationFrame(playing); playing = 0; $('#play').textContent = $('#play-year').textContent = L('Lire', 'Play'); if (!playingYear || byMonth) keepPlace(); persist(); if (playingYear) heavy(); else if (model) results(); playingYear = false; }
 $('#play').addEventListener('click', () => {
   const was = playing && !playingYear; stop(); if (was) return;
-  const a = day.rise ?? 0, b = day.set !== null && day.set > a ? day.set : 1435;
+  const [a, b] = dayEnds();
   if (p.minutes < a || p.minutes >= b - 5) p.minutes = a;
   let last = performance.now(), acc = p.minutes;
   $('#play').textContent = 'Pause';
@@ -814,9 +816,30 @@ $('#play').addEventListener('click', () => {
   playing = requestAnimationFrame(tick);
 });
 inp('doy').addEventListener('input', () => { stop(); setDate(fromDoy(Number(inp('doy').value))); });
+$('#by-month').addEventListener('click', () => { stop(); byMonth = !byMonth; $('#by-month').setAttribute('aria-pressed', String(byMonth)); });
+/** Déroule la journée du 21 de chaque mois, en boucle : environ une minute pour les douze. */
+function playMonths() {
+  let last = performance.now(), acc = p.minutes, end = 0;
+  const open = () => {
+    // Près des pôles, le soleil ne se lève pas certains mois : on les passe.
+    for (let i = 0; i < 12; i++) { moveTo(next21(p.date)); if (day.always !== 'night') break; }
+    [acc, end] = dayEnds(); p.minutes = Math.floor(acc); syncForm(); live(); heavy();
+  };
+  const [a, b] = dayEnds();
+  // Après une pause, on reprend où on en était.
+  if (p.date.endsWith('-21') && day.always !== 'night' && acc < b - 5) { acc = Math.max(a, acc); end = b; } else open();
+  const tick = (t: number) => {
+    acc += Math.min(100, t - last) * 0.15; last = t;
+    if (acc >= end) open();
+    else if (Math.floor(acc) !== p.minutes) { p.minutes = Math.floor(acc); time(); if (model && !still() && t - liveAt > 150) { liveAt = t; results(); } }
+    playing = requestAnimationFrame(tick);
+  };
+  playing = requestAnimationFrame(tick);
+}
 $('#play-year').addEventListener('click', () => {
   const was = playing && playingYear; stop(); if (was) return;
   playingYear = true; $('#play-year').textContent = 'Pause';
+  if (byMonth) { playMonths(); return; }
   // Une année en une douzaine de secondes, en boucle.
   let last = performance.now(), acc = doy();
   const tick = (t: number) => { acc += Math.min(100, t - last) * 0.03; last = t; const n = yearDays(); if (acc >= n + 1) acc -= n; const d = fromDoy(Math.floor(acc)); if (d !== p.date) { moveTo(d); syncForm(); live(); } playing = requestAnimationFrame(tick); };
