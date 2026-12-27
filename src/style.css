@@ -69,7 +69,7 @@ label.check { flex-direction: row; justify-content: start; align-items: center; 
 #daytrack .pin { position: absolute; width: 0; height: 0; border: 5px solid transparent; z-index: 1; pointer-events: none; } #hours .pin { bottom: -3px; border-top-color: #8a4b00; } #marks .pin { top: -3px; border-bottom-color: #8a4b00; } #daytrack[data-hold="clock"] #marks .pin, #daytrack[data-hold="sun"] #hours .pin { display: none; }
 /* Un repère par heure et par mois ; les noms s'abrègent quand la place manque. */
 #hours .minor > span { display: none; } .marks.up > .minor::after { height: 4px; }
-#months button { padding: 0; font-size: 12px; } #months .short, #months .one { display: none; }
+#months button { padding: 0; font-size: 12px; opacity: .55; } #months button:hover, #months button:focus-visible, #months button[aria-pressed="true"] { opacity: 1; } #months .short, #months .one { display: none; }
 @container (max-width: 720px) { #months .long { display: none; } #months .short { display: inline; } }
 @container (max-width: 400px) { #months button { font-size: 11px; } }
 @container (max-width: 310px) { #months .short { display: none; } #months .one { display: inline; } }
