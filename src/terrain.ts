@@ -88,9 +88,9 @@ const CELL = 7;
 let last: { key: string; curves: Curve[]; every: number; full: boolean } | null = null;
 /**
  * Dessine les courbes dans le même repère que drawMap : mètres autour de g, nord en haut.
- * px : pixels par mètre ; bold : grossissement des traits et des chiffres, pour la vue 3D.
+ * px : pixels par mètre ; bold : grossissement des traits et des chiffres, pour la vue 3D ; photo : traits clairs, lisibles sur une photo.
  */
-export function drawContours(ctx: CanvasRenderingContext2D, g: Geo, view: { x0: number; y0: number; x1: number; y1: number }, px: number, bold = 1) {
+export function drawContours(ctx: CanvasRenderingContext2D, g: Geo, view: { x0: number; y0: number; x1: number; y1: number }, px: number, bold = 1, photo = false) {
   // Un point d'altitude pour deux ou trois pixels : plus fin, on sauterait des points, et de petites boucles apparaîtraient au hasard.
   const M = metersPerUnit(g.lat), u = toUnit(g), area = sector(g), z = Math.max(2, Math.min(finest.get(area) ?? DEM_BEST, Math.round(Math.log2((px * M) / DEM) - 1.5))), n = 2 ** z, size = DEM * n;
   // Grille calée sur le monde, pour que les courbes ne tremblent pas quand on déplace la carte.
@@ -117,7 +117,7 @@ export function drawContours(ctx: CanvasRenderingContext2D, g: Geo, view: { x0: 
     last = { key, every, full, curves: trace(h, nx, ny, every) };
   }
   const { curves, every } = last, X = (i: number) => ((i0 + i) * cell - u.x) * M, Y = (j: number) => ((j0 + j) * cell - u.y) * M, tags: { x: number; y: number; a: number; t: string }[] = [];
-  ctx.save(); ctx.lineCap = 'round'; ctx.strokeStyle = '#8f5321';
+  ctx.save(); ctx.lineCap = 'round'; ctx.strokeStyle = photo ? '#ffe08a' : '#8f5321';
   for (const { level, pts } of curves) {
     const main = Math.round(level / every) % 5 === 0;
     ctx.globalAlpha = main ? 0.95 : 0.6; ctx.lineWidth = ((main ? 1.8 : 1) * bold) / px; ctx.beginPath();

@@ -32,7 +32,7 @@ Vite, strict TypeScript with no framework, three.js, three-mesh-bvh, pdfjs-dist,
 | `src/roof.ts` | Drawn roofs: shape, and whether a ray hits them |
 | `src/zones.ts` | Rooms drawn on an imported model: outline geometry and snapping |
 | `src/near.ts` | Surroundings: buildings, terrain, painted trees, and their shadows (`Around`) |
-| `src/osm.ts` | Mercator projection and map tiles |
+| `src/osm.ts` | Mercator projection, map and photo tiles |
 | `src/terrain.ts` | Elevation tiles and contour lines |
 | `src/editor.ts` | Plan drawing on canvas, and tools |
 | `src/view3d.ts` | three.js scene |
@@ -85,7 +85,8 @@ Anything displayed that depends on the date must go through both `live()` and `h
 - **Indoors as well as outdoors.** Neighbours, terrain and trees also count in the rooms, including for light from the sky.
 - **Forest.** The brush stores discs (`forest`), lighter than a grid. Foliage is opaque and the ground beneath is still studied.
 - **30 m of land.** A compromise between the length of winter shadows and computing time.
-- **Network.** Map, contour lines, terrain and surroundings are off at first, because they reveal the place. Surroundings are kept in the browser and requested again after a move of more than 40 m.
+- **Photos.** IGN aerial photos (open licence, no key) cover France. Elsewhere IGN answers 404 or a plain white tile, recognised by its weight (`BLANK`), and Sentinel-2 cloudless 2016 takes over; later years are not free for commercial use. Esri World Imagery is sharper outside France, but its terms ask for a subscription or Esri software, so it is not used.
+- **Network.** Map, photos, contour lines, terrain and surroundings are off at first, because they reveal the place. Surroundings are kept in the browser and requested again after a move of more than 40 m.
 
 **Display**
 - **Palette.** Blue to red, at the request of the user, who found a single-hue gradient hard to read.

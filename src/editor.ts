@@ -2,7 +2,7 @@ import { type Opening, type Project, type Roof, type Wall, uid, wallLength, wall
 import { type Field, type Scene, planDir } from './sim';
 import type { Sun } from './sun';
 import { L, compass, locale } from './i18n';
-import { type Geo, drawMap } from './osm';
+import { type Base, type Geo, drawMap } from './osm';
 import { drawContours } from './terrain';
 import type { Solid } from './near';
 import { roofHeights, roofPoint, roofSolid } from './roof';
@@ -19,7 +19,7 @@ export interface EditorHost {
   northGrid: () => boolean;
   outer: () => { canvas: HTMLCanvasElement; field: Field } | null;
   /** Fond de carte : coordonnées et point du plan correspondant. */
-  map: () => { geo: Geo; at: P; contours: boolean } | null;
+  map: () => { geo: Geo; at: P; contours: boolean; base: Base } | null;
   /** Bâtiments voisins, en mètres autour du même point ; dx, dy : décalage pendant qu'on glisse la carte. */
   near: () => { solids: Solid[]; at: P; dx: number; dy: number } | null;
   /** Réglages du pinceau de forêt. */
@@ -318,7 +318,7 @@ export class Editor {
       // Rectangle visible ramené dans le repère de la carte, tournée vers le nord.
       const a = (-p.north * Math.PI) / 180, cs = [[0, 0], [W, 0], [W, H], [0, H]].map(([sx, sy]) => { const x = (sx - X(map.at.x)) / z, y = (sy - Y(map.at.y)) / z; return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]; });
       const seen = { x0: Math.min(...cs.map((c) => c[0])), x1: Math.max(...cs.map((c) => c[0])), y0: Math.min(...cs.map((c) => c[1])), y1: Math.max(...cs.map((c) => c[1])) };
-      drawMap(ctx, map.geo, seen, z); if (map.contours) drawContours(ctx, map.geo, seen, z);
+      drawMap(ctx, map.geo, seen, z, map.base); if (map.contours) drawContours(ctx, map.geo, seen, z, 1, map.base === 'photo');
       ctx.restore();
     }
     if (outer) { ctx.globalAlpha = map ? 0.6 : 0.75; ctx.imageSmoothingEnabled = true; ctx.drawImage(outer.canvas, X(outer.field.x0), Y(outer.field.y0), outer.field.nx * outer.field.res * z, outer.field.ny * outer.field.res * z); ctx.globalAlpha = 1; }
