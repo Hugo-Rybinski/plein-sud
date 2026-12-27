@@ -10,12 +10,14 @@ export function ramp(t: number): [number, number, number] {
 }
 export const cssRamp = `linear-gradient(90deg, ${STOPS.map((s) => `rgb(${s})`).join(',')})`;
 
-export type Mode = 'instant' | 'hours' | 'moments' | 'lux';
+export type Mode = 'instant' | 'hours' | 'moments' | 'lux' | 'year';
 /** Matin, milieu de journée, fin de journée. */
 export const PERIOD_RGB = [[42, 120, 214], [237, 161, 0], [194, 56, 107]];
 /** Haut des échelles : dehors, le soleil dure plus longtemps et éclaire dix fois plus. */
 export const scale = { hours: 8, lux: 10000 };
 export function setOutdoorScale(on: boolean) { scale.hours = on ? 14 : 8; scale.lux = on ? 100000 : 10000; }
+/** Haut de l'échelle des moyennes sur l'année, en heures par jour. */
+export const YEAR_TOP = 6;
 export const LUX_MIN = 30;
 export const luxT = (v: number) => Math.log(Math.max(v, LUX_MIN) / LUX_MIN) / Math.log(scale.lux / LUX_MIN);
 
@@ -29,6 +31,7 @@ export function paintField(f: Field, mode: Mode, canvas = document.createElement
     if (mode === 'instant') { rgb = SUN_RGB; a = v > 0 ? 110 + 130 * Math.min(1, v) : 0; }
     else if (mode === 'moments') { rgb = v ? PERIOD_RGB[v - 1] : SUN_RGB; a = v ? 140 + 95 * Math.min(1, (f.weight?.[c] ?? 3) / 3) : 0; }
     else if (mode === 'hours') { rgb = ramp(v / scale.hours); a = v > 0 ? 225 : 0; }
+    else if (mode === 'year') { rgb = ramp(v / YEAR_TOP); a = v > 0 ? 225 : 0; }
     else { rgb = ramp(luxT(v)); a = v >= LUX_MIN ? 225 : 0; }
     d[o] = rgb[0]; d[o + 1] = rgb[1]; d[o + 2] = rgb[2]; d[o + 3] = a;
   }

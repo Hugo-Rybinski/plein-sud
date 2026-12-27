@@ -36,6 +36,7 @@ Vite, strict TypeScript with no framework, three.js, three-mesh-bvh, pdfjs-dist,
 | `src/terrain.ts` | Elevation tiles and contour lines |
 | `src/editor.ts` | Plan drawing on canvas, and tools |
 | `src/view3d.ts` | three.js scene |
+| `src/year.ts` | Light over the year: typical days, picture of the year, share of the day that is bright enough |
 | `src/colors.ts` | Palettes and map painting |
 | `src/i18n.ts` | Current language, translations, compass and date wording |
 | `src/main.ts` | State, interface, order of computations |
@@ -60,6 +61,8 @@ Vite, strict TypeScript with no framework, three.js, three-mesh-bvh, pdfjs-dist,
 
 Anything displayed that depends on the date must go through both `live()` and `heavy()`. Forgetting `live()` used to freeze the Hours and Times modes during playback.
 
+The Year mode does not depend on the date. `startYear()` computes it in 20 ms slices so that the page stays responsive, and keeps it in `yearly` until the house, the model or the place changes.
+
 ## Decisions
 
 **Computation**
@@ -69,6 +72,7 @@ Anything displayed that depends on the date must go through both `live()` and `h
 - **Areas of a model.** Only areas under a roof are counted, without wall thickness or eaves.
 - **Rooms on a model.** `p.zones` stores hand-drawn outlines, because walls in an arbitrary model are too irregular to detect rooms reliably. Wall thickness is already left out of the floor map, so an outline may run along the middle of a wall. Each outline carries the file name, unit and vertical axis, since the model itself is not saved.
 - **Sun in a drawn room.** It is looked for through the whole volume, up to 1.7 m, and counts from 1% of the points. On the floor alone, low winter sun would be missed. On the example house, hours agree with the 2D engine to within about 20 minutes for the living room, and up to 1 h 40 less for the bedroom, where the sun grazes the window.
+- **Year.** Two typical days per month (8th and 23rd), at instants spread from sunrise to sunset rather than by the clock, so that short days are as well sampled as long ones and the clock change stays sharp. Light is measured at sample points, not on the whole floor. The value kept is the median, i.e. the level reached on half the floor: with a mean, one small sun patch would make a dark room look bright. “Bright enough” is 300 lux on half the floor, as in EN 17037. Winter and summer are the three calendar months, swapped in the southern hemisphere.
 - **Drawn roofs.** Each `p.roofs` entry is a rectangle with a shape, heights above the floor and eaves. It becomes a convex solid, so shade is an exact and fast test, and an L-shaped house is simply two overlapping roofs. The slope and eaves start from the outer face of the walls, otherwise the walls would poke through. The roof never goes below the ceiling, because rooms have a flat one. Indoors, it only counts once the ray has left the house. Without a drawn roof, the house keeps its flat top 0.2 m above the walls.
 - **Playing dates.** `hold` says what stays fixed when the date changes: `clock` keeps the time, `sun` keeps the relative place between sunrise, solar noon and sunset. Clicking above the slider picks the first, below it the second. `sun` is the default, because a fixed time can fall at night in winter.
 - **North from an arrow.** The user picks a known bearing, then draws it on the plan; `northFrom` works out `north`. It is rounded to a degree, like the compass, and is not part of the drawing's undo history. The option is hidden with an imported model, which has no plan to draw on.

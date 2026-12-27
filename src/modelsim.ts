@@ -6,6 +6,7 @@ import { type DaySun, type Sun, outdoorLux } from './sun';
 import type { Sky } from './model';
 import { L, Notice } from './i18n';
 import type { Around } from './near';
+import type { Probe } from './year';
 
 /** Vitrages : laissés de côté par les ombres comme par le calcul. */
 export function isGlass(m: THREE.Material): boolean {
@@ -20,6 +21,16 @@ function remember(m: Map<number, Field>, y: number, make: () => Field): Field {
 }
 const SIDES = [[1, 0], [0, 1]].map(([x, z]) => [new THREE.Vector3(x, 0, z), new THREE.Vector3(-x, 0, -z)]);
 const AROUND = Array.from({ length: 12 }, (_, i) => new THREE.Vector3(Math.cos((i + 0.3) * Math.PI / 6), 0, Math.sin((i + 0.3) * Math.PI / 6)));
+/** Lumière laissée par un vitrage courant : un modèle ne dit pas lequel il a. */
+const GLASS = 0.7;
+/** Les parois rendent à la pièce une part de ce que reçoit le sol (sol ≈ un quart des surfaces). */
+const echo = (mean: number, reflect: number) => (mean * 0.25 * reflect) / (1 - reflect);
+/** Directions du ciel et leur poids, dont la somme vaut 1. */
+const SKY = (() => {
+  const dirs: { d: THREE.Vector3; w: number }[] = []; let tot = 0;
+  for (let a = 0; a < 32; a++) for (let k = 0; k < 8; k++) { const al = ((k + 0.5) / 8) * (Math.PI / 2), th = ((a + (k % 2) / 2) / 32) * 2 * Math.PI, w = Math.sin(al) * Math.cos(al); tot += w; dirs.push({ d: new THREE.Vector3(Math.sin(th) * Math.cos(al), Math.sin(al), Math.cos(th) * Math.cos(al)), w }); }
+  return dirs.map(({ d, w }) => ({ d, w: w / tot }));
+})();
 export interface Level { floor: number; /** Sous-face du plafond, au plus bas de la pièce courante. */ ceiling: number }
 
 /** Simulation par lancer de rayons sur un modèle 3D quelconque. */
@@ -146,24 +157,41 @@ export class ModelSim {
     const h = this.hit(start.x, start.y, start.z, ray.direction);
     return h && h.point.y > floor ? { x: h.point.x, y: h.point.z } : { x: ground.x, y: ground.z };
   }
+  /** Sol d'un niveau, et de quoi savoir si une de ses cases est au soleil. */
+  floorSun(y: number, north: number) { const base = this.empty(y); return { base, begin: (sun: Sun) => this.litBy(base, y, sun, north) }; }
+  /** Part du ciel vue d'un point. */
+  private skyFrom(p: [number, number, number]) { let v = 0; for (const { d, w } of SKY) if (!this.blocked(...p, d) && !this.walled(p, d)) v += w; return v; }
+  /** Prépare des points de mesure pour l'année. Ceux marqués main donnent la lumière moyenne de leur niveau, dont dépendent les reflets. */
+  *lightProbe(pts: { x: number; y: number; h: number; level: number; main: boolean }[], groups: Probe['groups'], north: number, reflect: number): Generator<number, Probe> {
+    const at = pts.map((q): [number, number, number] => [q.x, q.h, q.y]), skies: number[] = [];
+    for (const p of at) { skies.push(this.skyFrom(p)); yield skies.length / at.length; }
+    const count = Math.max(0, ...pts.map((q) => q.level + 1));
+    return {
+      groups, at: (sun) => {
+        const d = ModelSim.dir(sun, north), near = this.near?.blocks(sun), lit = at.map((p) => (near?.(p[0], p[2], p[1]) || this.blocked(...p, d) ? 0 : 1));
+        return (sky) => {
+          const out = outdoorLux(sun.alt, sky), direct = out.sun * Math.sin(sun.alt), v = at.map((_, c) => GLASS * (lit[c] * direct + skies[c] * out.sky)), sum = new Float64Array(count), n = new Float64Array(count);
+          pts.forEach((q, c) => { if (q.main) { sum[q.level] += v[c]; n[q.level]++; } });
+          return v.map((q, c) => q + echo(sum[pts[c].level] / Math.max(1, n[pts[c].level]), reflect));
+        };
+      },
+    };
+  }
   hours(y: number, day: DaySun, north: number, step = STEP * 2): DayMaps {
     const f = this.empty(y);
     return dayMaps(f, day, step, (sun) => this.litBy(f, y, sun, north));
   }
   lux(y: number, sun: Sun, north: number, sky: Sky, reflect: number): Field {
     const s = remember(this.skies, y, () => {
-      const s = this.empty(y), dirs: { d: THREE.Vector3; w: number }[] = [];
-      let tot = 0;
-      for (let a = 0; a < 32; a++) for (let k = 0; k < 8; k++) { const al = ((k + 0.5) / 8) * (Math.PI / 2), th = ((a + (k % 2) / 2) / 32) * 2 * Math.PI, w = Math.sin(al) * Math.cos(al); tot += w; dirs.push({ d: new THREE.Vector3(Math.sin(th) * Math.cos(al), Math.sin(al), Math.cos(th) * Math.cos(al)), w }); }
-      for (let c = 0; c < s.data.length; c++) if (s.mask[c]) { const p = this.pt(s, c, y); let v = 0; for (const { d, w } of dirs) if (!this.blocked(...p, d) && !this.walled(p, d)) v += w; s.data[c] = v / tot; }
+      const s = this.empty(y);
+      for (let c = 0; c < s.data.length; c++) if (s.mask[c]) s.data[c] = this.skyFrom(this.pt(s, c, y));
       return s;
     });
-    const out = outdoorLux(sun.alt, sky), direct = out.sun * Math.max(0, Math.sin(sun.alt)), T = 0.7;
+    const out = outdoorLux(sun.alt, sky), direct = out.sun * Math.max(0, Math.sin(sun.alt));
     const f = this.instant(y, sun, north, { ...s, data: new Float32Array(s.data.length) });
     let sum = 0, n = 0;
-    for (let c = 0; c < f.data.length; c++) if (f.mask[c]) { f.data[c] = T * (f.data[c] * direct + s.data[c] * out.sky); sum += f.data[c]; n++; }
-    // Les parois rendent à la pièce une part de ce que reçoit le sol (sol ≈ un quart des surfaces).
-    const refl = n ? ((sum / n) * 0.25 * reflect) / (1 - reflect) : 0;
+    for (let c = 0; c < f.data.length; c++) if (f.mask[c]) { f.data[c] = GLASS * (f.data[c] * direct + s.data[c] * out.sky); sum += f.data[c]; n++; }
+    const refl = n ? echo(sum / n, reflect) : 0;
     for (let c = 0; c < f.data.length; c++) if (f.mask[c]) f.data[c] += refl;
     return f;
   }

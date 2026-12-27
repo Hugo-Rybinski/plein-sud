@@ -3,6 +3,8 @@ import { L } from './i18n';
 import type { Around } from './near';
 import { type RoofSolid, roofHit, roofRise, roofSolid, wallTop } from './roof';
 import { type DaySun, type Sun, outdoorLux } from './sun';
+import type { Probe } from './year';
+import { samples } from './zones';
 
 /** Hauteur du plan de travail, usuelle pour mesurer l'éclairement d'une pièce. */
 export const WORK_PLANE = 0.8;
@@ -226,13 +228,15 @@ export function dayMaps(base: Field, day: DaySun, step: number, begin: (sun: Sun
   }
   return { hours: { ...base, data: hours }, moments: { ...base, data: moments, weight: hours } };
 }
-export function hoursField(s: Scene, day: DaySun, step = STEP): DayMaps {
+/** Sol de la maison, et de quoi savoir si une de ses cases est au soleil. */
+export function floorSun(s: Scene): { base: Field; begin: (sun: Sun) => (c: number) => boolean } {
   const f = field(s, 1, () => 0);
-  return dayMaps(f, day, step, (sun) => {
+  return { base: f, begin: (sun) => {
     const [dx, dy] = planDir(sun.az, s.north), tan = Math.tan(sun.alt), near = s.around?.blocks(sun);
     return (c) => { const [x, y] = cellAt(f, c); gather(s, x, y, dx, dy, 0); return pass(0, tan) > 0 && !near?.(x, y, 0); };
-  });
+  } };
 }
+export function hoursField(s: Scene, day: DaySun, step = STEP): DayMaps { const { base, begin } = floorSun(s); return dayMaps(base, day, step, begin); }
 
 /** Horaires pendant lesquels un point du sol est au soleil. */
 export const pointSpans = (s: Scene, day: DaySun, x: number, y: number): Span[] => spansWhere(day, (sun) => sunAtPoint(s, x, y, 0, sun) > 0);
@@ -286,20 +290,39 @@ export function luxField(s: Scene, skyF: Field, sun: Sun, sky: Project['sky']): 
   const cell = (c: number) => Math.floor(Math.floor(c / f.nx) / SUB) * gx + Math.floor((c % f.nx) / SUB);
   const L = s.grid.label, sums = s.rooms.map(() => 0), ns = s.rooms.map(() => 0);
   for (let c = 0; c < f.data.length; c++) if (f.mask[c]) { const g = cell(c), r = L[g] - 1; f.data[c] = f.data[c] * direct + skyF.data[g] * out.sky; sums[r] += f.data[c]; ns[r]++; }
-  const [dx, dy] = planDir(sun.az, s.north), global = direct + out.sky;
-  const refl = s.rooms.map((r, i) => {
-    let flux = 0;
-    for (const w of r.windows) {
-      const cos = Math.cos(sun.alt) * (dx * w.nx + dy * w.ny);
-      const beam = cos > 0 && out.sun > 0 ? out.sun * cos * w.op.trans * glazingSun(s, w, sun) : 0;
-      flux += w.area * (beam + w.op.trans * (0.5 * out.sky * w.sky + 0.5 * 0.2 * global));
-    }
-    if (!r.windows.length) flux = (sums[i] / Math.max(1, ns[i])) * r.area;
-    const surf = 2 * r.area + 4 * Math.sqrt(r.area) * s.H;
-    return (flux * s.reflect) / (surf * (1 - s.reflect));
-  });
+  const refl = s.rooms.map((r, i) => bounce(s, r, sun, r.windows.map((w) => glazingSun(s, w, sun)), out, sums[i] / Math.max(1, ns[i])));
   for (let c = 0; c < f.data.length; c++) if (f.mask[c]) f.data[c] += refl[L[cell(c)] - 1];
   return { field: f, rooms: s.rooms.map((_, i) => sums[i] / Math.max(1, ns[i]) + refl[i]) };
+}
+/** Lumière rendue par les parois d'une pièce, en lux ; through : part de chaque vitre traversée par le soleil, mean : lux reçus en moyenne. */
+function bounce(s: Scene, r: Room, sun: Sun, through: number[], out: { sun: number; sky: number }, mean: number): number {
+  const [dx, dy] = planDir(sun.az, s.north), global = out.sun * Math.max(0, Math.sin(sun.alt)) + out.sky;
+  let flux = 0;
+  r.windows.forEach((w, k) => {
+    const cos = Math.cos(sun.alt) * (dx * w.nx + dy * w.ny);
+    const beam = cos > 0 && out.sun > 0 ? out.sun * cos * w.op.trans * through[k] : 0;
+    flux += w.area * (beam + w.op.trans * (0.5 * out.sky * w.sky + 0.5 * 0.2 * global));
+  });
+  if (!r.windows.length) flux = mean * r.area;
+  const surf = 2 * r.area + 4 * Math.sqrt(r.area) * s.H;
+  return (flux * s.reflect) / (surf * (1 - s.reflect));
+}
+/** Points de mesure de la maison entière et de chaque pièce, pour suivre la lumière sur l'année. */
+export function lightProbe(s: Scene, skyF: Field): Probe {
+  const pts: { x: number; y: number; room: number; sky: number }[] = [], groups: Probe['groups'] = [];
+  const add = (id: string, mask: Uint8Array, n: number) => groups.push({ id, pts: samples({ ...skyF, mask }, n).map((q) => { const c = Math.floor((q.y - skyF.y0) / skyF.res) * skyF.nx + Math.floor((q.x - skyF.x0) / skyF.res); return pts.push({ ...q, room: s.grid.label[c] - 1, sky: skyF.data[c] }) - 1; }) });
+  add('house', skyF.mask, 400);
+  s.rooms.forEach((r, i) => add(`room-${i}`, Uint8Array.from(s.grid.label, (v) => (v === r.id ? 1 : 0)), 80));
+  return {
+    groups, at: (sun) => {
+      const lit = pts.map((q) => sunAtPoint(s, q.x, q.y, WORK_PLANE, sun)), through = s.rooms.map((r) => r.windows.map((w) => glazingSun(s, w, sun)));
+      return (sky) => {
+        const out = outdoorLux(sun.alt, sky), direct = out.sun * Math.sin(sun.alt), v = pts.map((q, c) => lit[c] * direct + q.sky * out.sky);
+        const refl = s.rooms.map((r, i) => { const own = groups[i + 1].pts; return bounce(s, r, sun, through[i], out, own.reduce((a, c) => a + v[c], 0) / Math.max(1, own.length)); });
+        return v.map((q, c) => q + refl[pts[c].room]);
+      };
+    },
+  };
 }
 
 /** Fraction de la vitre traversée par le soleil. */

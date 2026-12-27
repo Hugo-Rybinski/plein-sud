@@ -1,9 +1,9 @@
 import { roofHeights, roofSolid } from './roof';
 import { type Opening, type Project, ROOF_SHAPES, type Zone, emptyProject, parseProject, sampleProject, uid, wallLength } from './model';
-import { type DayMaps, type Field, PERIODS, type Room, type Scene, type Span, MARGIN, buildScene, hoursField, instantField, northFrom, planDir, labelAt, luxField, outdoorHours, outdoorInstant, outdoorLight, outdoorSpans, pointSpans, roomSpans, skyField, spanHours } from './sim';
+import { type DayMaps, type Field, PERIODS, type Room, type Scene, type Span, MARGIN, buildScene, floorSun, hoursField, instantField, northFrom, planDir, labelAt, lightProbe, luxField, outdoorHours, outdoorInstant, outdoorLight, outdoorSpans, pointSpans, roomSpans, skyField, spanHours } from './sim';
 import { type DaySun, type Sun, dayPosition, daySun, isDst, minuteAt, timezone } from './sun';
 import { Editor, type Selection, type Tool, fmt, isField } from './editor';
-import { type Mode, PERIOD_RGB, SUN_RGB, cssRamp, paintField, paintOutdoor, scale, setOutdoorScale } from './colors';
+import { type Mode, PERIOD_RGB, SUN_RGB, YEAR_TOP, cssRamp, paintField, paintOutdoor, scale, setOutdoorScale } from './colors';
 import { BELT_HALF, Around, EMPTY_SITE, REACH, type Site, fetchSite, offset } from './near';
 import { type Base, type Geo, mapPatch, moved, onTile, onTileFailure, resetTiles } from './osm';
 import { L, Notice, dayMonth, heading, lang, type Lang, monthName, setLang, translatePage } from './i18n';
@@ -11,6 +11,7 @@ import { drawContours, onHeightFailure, retryHeights } from './terrain';
 import { middle, only, samples, snap, type P } from './zones';
 import type { View3D, UpAxis } from './view3d';
 import type { Level } from './modelsim';
+import { GOOD_AT, LUX_TOP, type Probe, type Season, type Sheet, type TypeDay, type YearLight, brightShare, floorYear, lightYear, luxAt, paintSheet, typeDays, yearSheet } from './year';
 
 const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector(s) as unknown as T;
 const inp = (id: string) => $<HTMLInputElement>('#' + id);
@@ -104,6 +105,7 @@ const editor = new Editor($<HTMLCanvasElement>('#plan'), {
     const f = overlay.field, i = Math.floor((x - f.x0) / f.res), j = Math.floor((y - f.y0) / f.res), c = j * f.nx + i;
     if (i < 0 || j < 0 || i >= f.nx || j >= f.ny || !f.mask[c]) return null;
     const v = f.data[c];
+    if (mode === 'year') return v ? `${dur(v)} ${L('de soleil par jour en moyenne', 'of sun per day on average')}` : L('Jamais au soleil', 'Never in the sun');
     return mode === 'instant' ? (v > 0 ? L('Au soleil', 'In the sun') : L('À l\'ombre', 'In the shade')) : mode === 'lux' ? `${lux(v)} lux` : pointSpans(scene, day, x, y).map((s) => from(s.from, s.to)).join(', ') || L('Jamais au soleil', 'Never in the sun');
   },
 });
@@ -131,13 +133,15 @@ let heavyT = 0;
 function geometry(final: boolean) {
   if (final) placeAround();
   scene = buildScene(p, model ? null : around);
-  hoursF = skyF = outF = null; year = null; spans = [];
+  hoursF = skyF = outF = null; year = null; spans = []; yearly = null; yearRun = '';
   if (final) { heavy(); view?.build(p, scene); }
   time(); hint(); persist();
 }
 function heavy() {
   clearTimeout(heavyT);
   heavyT = window.setTimeout(() => {
+    // La vue de l'année ne dépend pas de la date : elle a son propre calcul, plus long.
+    if (mode === 'year') { time(); results(); return; }
     if (model && view?.model && byDay()) { model.hours = levelDay(model.floor, 20); outF = outdoor ? view.model.outHours(day, p.north, 20) : null; }
     if (scene?.rooms.length && !model) {
       spans = roomSpans(scene, day);
@@ -165,6 +169,7 @@ function live() {
   drafting = true; try { liveStep(); } finally { drafting = false; }
 }
 function liveStep() {
+  if (mode === 'year') { time(); return; }
   if (model && view?.model) {
     if (byDay()) { model.hours = levelDay(model.floor, 60); if (outdoor) outF = view.model.outHours(day, p.north, 60); }
   } else if (scene?.rooms.length) {
@@ -187,19 +192,21 @@ function time() {
   if (model && view?.model) {
     const m = view.model, y = model.floor;
     let f: Field | null = null;
-    if (byDay()) f = model.hours?.[mode as keyof DayMaps] ?? null;
+    if (mode === 'year') f = yearly?.floors.get(y)?.[season] ?? null;
+    else if (byDay()) f = model.hours?.[mode as keyof DayMaps] ?? null;
     else if (mode === 'instant') f = m.instant(y, now, p.north);
     else f = m.lux(y + 0.8, now, p.north, p.sky, p.reflect);
     if (f) overlay = { canvas: paintField(f, mode), field: f, y };
   } else if (scene?.rooms.length) {
     let f: Field | null = null;
     if (mode === 'instant') f = instantField(scene, now);
+    else if (mode === 'year') f = yearly?.floors.get(0)?.[season] ?? null;
     else if (byDay()) f = hoursF?.[mode as keyof DayMaps] ?? null;
     if (skyF) { const l = luxField(scene, skyF, now, p.sky); roomLux = l.rooms; if (mode === 'lux') f = l.field; }
     if (f) overlay = { canvas: paintField(f, mode), field: f, y: 0 };
   }
   outer = null;
-  if (outdoor && (model ? view?.model : scene?.rooms.length)) {
+  if (outdoor && mode !== 'year' && (model ? view?.model : scene?.rooms.length)) {
     const m = model ? view!.model! : null;
     const f = byDay() ? outF?.[mode as keyof DayMaps] ?? null
       : mode === 'lux' ? (m ? m.outLight(now, p.north, p.sky) : outdoorLight(scene!, now, p.sky))
@@ -213,6 +220,7 @@ function time() {
   document.querySelectorAll<HTMLElement>('[data-min]').forEach((e) => e.setAttribute('aria-pressed', String(Number(e.dataset.min) === p.minutes)));
   document.querySelectorAll<HTMLElement>('.bar em').forEach((e) => (e.style.left = `${pct(p.minutes)}%`));
   document.querySelectorAll<HTMLElement>('[data-lux]').forEach((e) => { const v = roomLux[Number(e.dataset.lux)]; e.textContent = mode === 'lux' && v !== undefined ? `${lux(v)} lux ${L('en moyenne à', 'on average at')} ${hm(p.minutes)}` : e.dataset.txt!; });
+  if (mode === 'year') sheetNow();
   editor.draw();
   if (view && tab === '3d') view.update(p, now, path, overlay, mode !== 'instant', grid ? (model ? model.floor : 0) : null, outer, !!around?.hidden(now));
 }
@@ -221,9 +229,105 @@ const range = () => (day.always === 'night' ? [0, 1440] : day.rise !== null && d
 const hour = (m: number) => (lang === 'en' || m % 60 ? hm(m) : `${m / 60} h`);
 const pct = (m: number) => { const [a, b] = range(); return Math.max(-1, Math.min(101, ((m - a) / (b - a)) * 100)); };
 
+// ---- Vue « Année » ----
+const still = () => byDay() || mode === 'year';
+let yearly: { /** Maison ou modèle étudié : un fichier réimporté sous le même nom reste un autre modèle. */ of: object; key: string; days: TypeDay[]; sheet: Sheet; rooms: string; light: YearLight | null; floors: Map<number, Record<Season, Field>> } | null = null;
+let season: Season = 'year', yearPick = 'house', yearRun = '', yearDone = 0;
+/** Image déjà peinte, gardée tant que rien de ce qu'elle montre ne change. */
+let sheetShown: { of: YearLight; id: string; canvas: HTMLCanvasElement } | null = null;
+const seasonName = (s: Season) => ({ year: L('Sur l\'année', 'Over the year'), winter: L('En hiver', 'In winter'), summer: L('En été', 'In summer') })[s];
+/** Hauteur de sol de chaque niveau du modèle, ou celle qui est réglée s'il n'en a pas de reconnu. */
+const floors = () => (model!.levels.length ? model!.levels.map((l, i) => (model!.level === i ? model!.floor : levelFloor(l))) : [model!.floor]);
+function* yearProbe(): Generator<number, Probe> {
+  if (!model) return lightProbe(scene!, (skyF ??= skyField(scene!)));
+  const m = view!.model!, base = floors().map((y) => m.floorSun(y, p.north).base), size = base.map((f) => f.mask.reduce((a, v) => a + v, 0)), all = size.reduce((a, v) => a + v, 0);
+  const pts: { x: number; y: number; h: number; level: number; main: boolean }[] = [], groups: Probe['groups'] = [];
+  const add = (f: Field, level: number, n: number, main: boolean) => samples(f, n).map((q) => pts.push({ ...q, h: floors()[level] + 0.8, level, main }) - 1);
+  const levels = base.map((f, i) => add(f, i, Math.max(60, Math.round((400 * size[i]) / Math.max(1, all))), true));
+  // Le nombre de points suit la surface : un petit étage ne pèse pas autant qu'un grand.
+  groups.push({ id: 'house', pts: levels.flat() }, ...levels.map((v, i) => ({ id: `level-${i}`, pts: v })));
+  for (const z of zones()) { const i = Math.max(0, zoneLevel(z)); groups.push({ id: z.id, pts: add(only(base[i], z.pts), i, 80, false) }); }
+  return yield* m.lightProbe(pts, groups, p.north, p.reflect);
+}
+/** Lance ce qui manque, par petits morceaux pour que la page reste fluide. Sans effet si tout est prêt ou déjà en route. */
+function startYear() {
+  if (model ? !view?.model : !scene?.rooms.length) return;
+  const y = p.date.slice(0, 4), key = [y, p.lat, p.lon].join(), rooms = model ? JSON.stringify([floors(), zones().map((z) => [z.id, z.pts, z.floor])]) : '', of = model ? view!.model! : scene!;
+  if (yearly?.key !== key || yearly.of !== of) { yearRun = ''; yearly = { of, key, days: typeDays(y, p.lat, p.lon), sheet: yearSheet(y, p.lat, p.lon), rooms, light: null, floors: new Map() }; }
+  if (yearly.rooms !== rooms) { yearly.rooms = rooms; yearly.light = null; }
+  const own: NonNullable<typeof yearly> = yearly, floor = model ? model.floor : 0;
+  if (own.light && own.floors.has(floor)) { yearRun = ''; return; }
+  const run = `${key}/${rooms}/${floor}`; if (yearRun === run) return;
+  yearRun = run; yearDone = 0;
+  const work = (function* () {
+    if (!own.light) { const probe = yield* yearProbe(), it = lightYear(own.days, probe); let r = it.next(); while (!r.done) { yearDone = r.value; yield 0; r = it.next(); } if (own.rooms === rooms) own.light = r.value; results(); }
+    if (!own.floors.has(floor)) { const s = model ? view!.model!.floorSun(floor, p.north) : floorSun(scene!); own.floors.set(floor, yield* floorYear(own.days, p.lat, s.base, s.begin)); time(); }
+  })();
+  const pump = () => {
+    if (yearRun !== run || yearly !== own || mode !== 'year') { if (yearRun === run) yearRun = ''; return; }
+    const t = performance.now(); let done = false;
+    while (!done && performance.now() - t < 20) done = !!work.next().done;
+    if (done) { yearRun = ''; return; }
+    const e = document.getElementById('year-wait'); if (e) e.textContent = waiting();
+    setTimeout(pump, 0);
+  };
+  setTimeout(pump, 0);
+}
+const waiting = () => `${L('Calcul de l\'année…', 'Computing the year…')} ${fmt(yearDone * 100)}${L(' %', '%')}`;
+function yearResults(el: HTMLElement) {
+  if (model ? !view?.model : !scene?.rooms.length) { el.innerHTML = L('<h2>Année</h2><p class="note">Tracez une maison ou importez un modèle pour voir sa lumière sur l\'année.</p>', '<h2>Year</h2><p class="note">Draw a house or import a model to see its light over the year.</p>'); return; }
+  startYear();
+  const y = yearly!, light = y.light, focus = (document.activeElement as HTMLElement | null)?.dataset;
+  const list = [{ id: 'house', name: L('Toute la maison', 'Whole house') }, ...(model ? [...(model.levels.length > 1 ? model.levels.map((_, i) => ({ id: `level-${i}`, name: `${L('Niveau', 'Level')} ${i + 1}` })) : []), ...zones().map((z) => ({ id: z.id, name: z.name }))] : scene!.rooms.map((r, i) => ({ id: `room-${i}`, name: r.name })))];
+  if (!list.some((g) => g.id === yearPick)) yearPick = 'house';
+  const share = (id: string, sky: Project['sky']) => brightShare(light!.get(id)![sky], y.days, season, p.lat), pc = (v: number | null) => (v === null ? '–' : `${fmt(v * 100)}${L(' %', '%')}`);
+  const head = `<h2>${L('La lumière au fil de l\'année', 'Light through the year')}</h2>`;
+  if (!light) { el.innerHTML = `${head}<p class="note" id="year-wait" role="status">${waiting()}</p>`; return; }
+  const cur = list.find((g) => g.id === yearPick)!, hours: number[] = [], s = y.sheet;
+  for (let h = Math.ceil(s.from / 180) * 180; h <= s.to; h += 180) hours.push(h);
+  const at = (m: number) => ((s.to - m) / (s.to - s.from)) * 100, sky = $<HTMLSelectElement>('#sky').selectedOptions[0].textContent!.toLowerCase();
+  const clear = share(cur.id, 'clear'), grey = share(cur.id, 'overcast'), who = cur.id === 'house' ? L('la maison', 'the house') : L(`« ${esc(cur.name)} »`, `“${esc(cur.name)}”`);
+  const lead = clear === null ? L('Le soleil ne se lève pas pendant cette saison.', 'The sun does not rise during this season.') : L(`${seasonName(season)}, il fait assez clair sans lampe dans ${who} <strong>${pc(clear)}</strong> de la journée par ciel dégagé, et <strong>${pc(grey)}</strong> par ciel couvert.`, `${seasonName(season)}, ${who} is bright enough without a lamp for <strong>${pc(clear)}</strong> of the day under a clear sky, and <strong>${pc(grey)}</strong> under an overcast sky.`);
+  el.innerHTML = `${head}
+    <div class="seg wide" role="group" aria-label="${L('Saison', 'Season')}">${(['year', 'winter', 'summer'] as const).map((k) => `<button data-season="${k}" aria-pressed="${k === season}">${{ year: L('Année', 'Year'), winter: L('Hiver', 'Winter'), summer: L('Été', 'Summer') }[k]}</button>`).join('')}</div>
+    <p class="lead">${lead}</p>
+    <div class="sheet"><div class="hours">${hours.map((h) => `<span style="top:${at(h)}%">${hour(h)}</span>`).join('')}</div><div id="sheet" role="img" aria-label="${L('Luminosité selon le mois et l\'heure', 'Light level by month and time')}"><i id="sheet-now"></i></div><div class="months">${MONTHS.map((m) => `<span>${monthName(m)[0].toUpperCase()}</span>`).join('')}</div></div>
+    <p class="note" id="sheet-tip"></p>
+    <div class="scale"><i style="background:${cssRamp}"><b style="left:${GOOD_AT * 100}%"></b></i><div><span>30 lux</span><span style="left:${GOOD_AT * 100}%">${L('300 : assez clair', '300: bright enough')}</span><span>${fmt(LUX_TOP)} ${L('et plus', 'or more')}</span></div></div>
+    <h2 class="sub">${L('Assez clair sans lampe', 'Bright enough without a lamp')}</h2><p class="note">${seasonName(season)}${L(', en part de la journée : ciel couvert à ciel dégagé.', ', as a share of the day: overcast sky to clear sky.')}</p>
+    ${list.map((g) => { const a = share(g.id, 'overcast') ?? 0, b = share(g.id, 'clear') ?? 0, lo = Math.min(a, b), hi = Math.max(a, b); return `<button class="pick" data-pick="${g.id}" aria-pressed="${g.id === yearPick}"><span>${esc(g.name)}</span><b>${pc(lo) === pc(hi) ? pc(hi) : `${pc(lo)} ${L('à', 'to')} ${pc(hi)}`}</b><i class="bar"><span style="left:${lo * 100}%;width:${Math.max(1, (hi - lo) * 100)}%"></span></i></button>`; }).join('')}
+    <p class="note" style="margin-top:12px">${model && !zones().length ? L('Pour des résultats par pièce, délimitez-les avec « Tracer une pièce » dans la vue 3D. ', 'For results by room, outline them with “Draw a room” in the 3D view. ') : ''}${L('Assez clair : au moins 300 lux sur la moitié du sol, à 80 cm de hauteur. La journée va du lever au coucher. La météo réelle se situe entre les deux ciels.', 'Bright enough: at least 300 lux over half the floor, 80 cm above it. The day runs from sunrise to sunset. Real weather falls between the two skies.')}</p>`;
+  const id = `${cur.id}/${p.sky}`, box = $('#sheet');
+  if (sheetShown?.of !== light || sheetShown.id !== id) sheetShown = { of: light, id, canvas: paintSheet(s, y.days, light.get(cur.id)![p.sky]) };
+  box.prepend(sheetShown.canvas);
+  const idle = L(`Ciel ${sky}, à régler dans « Période ». Cliquez pour voir un moment précis.`, `Sky: ${sky}, set under “Time of year”. Click to see a given moment.`), tip = $('#sheet-tip'); tip.textContent = idle;
+  const spot = (e: MouseEvent) => { const r = box.getBoundingClientRect(), u = Math.max(0, Math.min(0.9999, (e.clientX - r.left) / r.width)), v = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)); return { n: Math.floor(u * s.count) + 1, m: Math.min(1439, Math.round(s.to - v * (s.to - s.from))) }; };
+  box.addEventListener('pointermove', (e) => { const { n, m } = spot(e), v = luxAt(s, y.days, light.get(cur.id)![p.sky], n, m); tip.textContent = `${dayMonth(fromDoy(n))}, ${hm(m)}${L(' :', ':')} ${v === null ? L('nuit', 'night') : `${lux(v)} lux`}`; });
+  box.addEventListener('pointerleave', () => { tip.textContent = idle; });
+  box.addEventListener('click', (e) => { const { n, m } = spot(e); setDate(fromDoy(n)); setMinutes(m); });
+  if (focus?.pick) el.querySelector<HTMLElement>(`[data-pick="${focus.pick}"]`)?.focus(); else if (focus?.season) el.querySelector<HTMLElement>(`[data-season="${focus.season}"]`)?.focus();
+  sheetNow();
+}
+/** Repère de la date et de l'heure affichées sur l'image de l'année. */
+function sheetNow() {
+  const e = document.getElementById('sheet-now'), s = yearly?.sheet; if (!e || !s) return;
+  e.style.left = `${((doy() - 0.5) / s.count) * 100}%`; e.style.top = `${((s.to - p.minutes) / (s.to - s.from)) * 100}%`; e.hidden = p.minutes < s.from || p.minutes > s.to;
+}
+$('#results').addEventListener('click', (e) => {
+  const t = e.target as HTMLElement, s = t.closest<HTMLElement>('[data-season]')?.dataset.season as Season | undefined, id = t.closest<HTMLElement>('[data-pick]')?.dataset.pick;
+  if (s) { season = s; results(); time(); }
+  if (!id) return;
+  yearPick = id;
+  // Choisir un niveau ou une pièce du modèle l'affiche aussi en 3D.
+  const z = model && zones().find((v) => v.id === id), l = !model ? -1 : z ? zoneLevel(z) : id.startsWith('level-') ? Number(id.slice(6)) : -1;
+  if (z) { zoneSel = z.id; drawZones(); }
+  if (l >= 0 && model!.level !== l) setLevel(l); else results();
+});
+
 // ---- Résultats ----
 function results() {
   const el = $('#results');
+  if (mode === 'year') { yearResults(el); return; }
   if (model) { modelResults(el); return; }
   if (!scene?.rooms.length) { el.innerHTML = L('<h2>Pièces</h2><p class="note">Les pièces apparaissent dès que les murs forment un contour fermé.</p>', '<h2>Rooms</h2><p class="note">Rooms appear once the walls form a closed outline.</p>'); return; }
   if (!spans.length) return;
@@ -262,7 +366,7 @@ function rename(r: Room, name: string) {
 /** Carte d'un niveau dans le mode affiché, qu'il soit visible en 3D ou non. */
 function levelField(y: number): Field {
   const m = view!.model!;
-  if (mode === 'instant') return m.instant(y, now, p.north);
+  if (mode === 'instant' || mode === 'year') return m.instant(y, now, p.north);
   if (mode === 'lux') return m.lux(y + 0.8, now, p.north, p.sky, p.reflect);
   return levelDay(y, drafting ? 60 : 20)[mode];
 }
@@ -452,9 +556,10 @@ function syncForm() {
   showHold();
   document.querySelectorAll<HTMLElement>('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
   document.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
-  $('#mode-note').textContent = { instant: L('Les taches de soleil au sol à l\'heure choisie. Quand le soleil est bas, il touche surtout les murs : regardez la vue 3D.', 'Patches of sun on the floor at the chosen time. When the sun is low it mostly hits the walls: see the 3D view.'), hours: L('Le nombre d\'heures de soleil direct reçues par le sol dans la journée. Survolez le plan pour lire les horaires.', 'Hours of direct sun the floor gets during the day. Hover over the plan to read the times.'), moments: L('Le moment qui apporte le plus de soleil à chaque endroit du sol. Plus la couleur est soutenue, plus il y reste longtemps.', 'The part of the day that brings the most sun to each spot. The stronger the colour, the longer it stays.'), lux: L('L\'éclairement estimé à 80 cm du sol : soleil, ciel et reflets sur les parois. Un bureau confortable demande environ 500 lux.', 'Estimated light level 80 cm above the floor: sun, sky and reflections off the walls. A comfortable desk needs about 500 lux.') }[mode];
+  $('#mode-note').textContent = { instant: L('Les taches de soleil au sol à l\'heure choisie. Quand le soleil est bas, il touche surtout les murs : regardez la vue 3D.', 'Patches of sun on the floor at the chosen time. When the sun is low it mostly hits the walls: see the 3D view.'), hours: L('Le nombre d\'heures de soleil direct reçues par le sol dans la journée. Survolez le plan pour lire les horaires.', 'Hours of direct sun the floor gets during the day. Hover over the plan to read the times.'), moments: L('Le moment qui apporte le plus de soleil à chaque endroit du sol. Plus la couleur est soutenue, plus il y reste longtemps.', 'The part of the day that brings the most sun to each spot. The stronger the colour, the longer it stays.'), lux: L('L\'éclairement estimé à 80 cm du sol : soleil, ciel et reflets sur les parois. Un bureau confortable demande environ 500 lux.', 'Estimated light level 80 cm above the floor: sun, sky and reflections off the walls. A comfortable desk needs about 500 lux.'), year: L('Les heures de soleil direct reçues par le sol chaque jour, en moyenne sur l\'année ou une saison. À droite, la luminosité toute l\'année.', 'Hours of direct sun the floor gets each day, averaged over the year or a season. On the right, light levels all year round.') }[mode];
   $('#legend').innerHTML = mode === 'instant' ? `<div style="justify-content:start;gap:8px;align-items:center"><i style="width:22px;height:14px;margin:0;background:rgb(${SUN_RGB})"></i>${L('Soleil direct', 'Direct sun')}</div>${outdoor && !model ? `<div class="key"><i style="background:rgb(38 54 92 / .45)"></i>${L('Ombre dehors', 'Shade outdoors')}</div>` : ''}`
     : mode === 'moments' ? PERIODS().map((t, i) => { const a = hm((day.noon + 1320) % 1440), b = hm((day.noon + 120) % 1440); return `<div class="key"><i style="background:rgb(${PERIOD_RGB[i]})"></i>${t}, ${[`${L('avant', 'before')} ${a}`, `${a} ${L('à', 'to')} ${b}`, `${L('après', 'after')} ${b}`][i]}</div>`; }).join('')
+    : mode === 'year' ? `${L('Soleil direct par jour, en moyenne', 'Direct sun per day, on average')}<i style="background:${cssRamp}"></i><div><span>0 h</span><span>${YEAR_TOP / 2} h</span><span>${YEAR_TOP} h ${L('et plus', 'or more')}</span></div>`
     : mode === 'hours' ? `${L('Soleil direct dans la journée', 'Direct sun during the day')}<i style="background:${cssRamp}"></i><div><span>0 h</span><span>${scale.hours / 2} h</span><span>${scale.hours} h ${L('et plus', 'or more')}</span></div>`
       : `${L('Éclairement (lux)', 'Light level (lux)')}<i style="background:${cssRamp}"></i><div><span>30</span><span>${lux(Math.sqrt(30 * scale.lux))}</span><span>${fmt(scale.lux)} ${L('et plus', 'or more')}</span></div>`;
 }
@@ -649,7 +754,7 @@ $('#locate').addEventListener('click', () => {
   if (!navigator.geolocation) { toast(L('Ce navigateur ne donne pas la position. Saisissez les coordonnées.', 'This browser does not share your location. Enter the coordinates.')); return; }
   navigator.geolocation.getCurrentPosition((g) => setPlace(g.coords.latitude, g.coords.longitude), () => toast(L('La position n\'a pas pu être lue. Autorisez la localisation ou saisissez les coordonnées.', 'Your location could not be read. Allow location access or enter the coordinates.')), { timeout: 10000 });
 });
-$('#sky').addEventListener('change', (e) => { p.sky = (e.target as HTMLSelectElement).value as Project['sky']; persist(); time(); if (model) results(); });
+$('#sky').addEventListener('change', (e) => { p.sky = (e.target as HTMLSelectElement).value as Project['sky']; persist(); time(); if (model || mode === 'year') results(); });
 $('#reflect').addEventListener('change', (e) => { p.reflect = Number((e.target as HTMLSelectElement).value); persist(); geometry(true); });
 for (const k of ['ceiling', 'thickness', 'elevation'] as const) inp(k).addEventListener('change', () => { const e = inp(k), v = e.valueAsNumber; if (Number.isFinite(v)) p[k] = Math.min(Number(e.max), Math.max(Number(e.min), v)); e.value = String(p[k]); geometry(true); });
 function setNorth(v: number, final: boolean) { p.north = ((Math.round(v) % 360) + 360) % 360; syncForm(); geometry(final); groundMap(); }
@@ -694,7 +799,7 @@ $('#hold').addEventListener('click', () => setHold(p.hold === 'sun' ? 'clock' : 
   track.addEventListener('pointermove', (e) => { if (drag) setMinutes(minute(e.clientX)); });
   for (const t of ['pointerup', 'pointercancel']) track.addEventListener(t, () => (drag = false));
 }
-function setMinutes(m: number) { stop(); p.minutes = m; keepPlace(); persist(); time(); if (model && !byDay()) results(); }
+function setMinutes(m: number) { stop(); p.minutes = m; keepPlace(); persist(); time(); if (model && !still()) results(); }
 inp('minutes').addEventListener('input', () => setMinutes(Number(inp('minutes').value)));
 $('#marks').addEventListener('click', (e) => { const m = (e.target as HTMLElement).closest<HTMLElement>('[data-min]')?.dataset.min; if (m) { setHold('sun'); setMinutes(Number(m)); } });
 let playing = 0, playingYear = false;
@@ -705,7 +810,7 @@ $('#play').addEventListener('click', () => {
   if (p.minutes < a || p.minutes >= b - 5) p.minutes = a;
   let last = performance.now(), acc = p.minutes;
   $('#play').textContent = 'Pause';
-  const tick = (t: number) => { acc += Math.min(100, t - last) * 0.06; last = t; if (acc >= b) { p.minutes = b; time(); stop(); return; } const m = Math.floor(acc); if (m !== p.minutes) { p.minutes = m; time(); if (model && !byDay() && t - liveAt > 150) { liveAt = t; results(); } } playing = requestAnimationFrame(tick); };
+  const tick = (t: number) => { acc += Math.min(100, t - last) * 0.06; last = t; if (acc >= b) { p.minutes = b; time(); stop(); return; } const m = Math.floor(acc); if (m !== p.minutes) { p.minutes = m; time(); if (model && !still() && t - liveAt > 150) { liveAt = t; results(); } } playing = requestAnimationFrame(tick); };
   playing = requestAnimationFrame(tick);
 });
 inp('doy').addEventListener('input', () => { stop(); setDate(fromDoy(Number(inp('doy').value))); });

@@ -34,6 +34,8 @@ The site is fully static: no server, no database, no access key.
 
 On an imported 3D model, **Draw a room** outlines your own rooms. Pick a level, click the corners on the walls, then close the outline by clicking the first corner or pressing Enter. Each room gets its own hours of sun, floor figures and chart of the year, whatever level is shown. Clicking a room in the results takes you to its level.
 
+**Year**, in the right column, sums up the whole year. One picture shows light levels by month and time of day: hover to read it, click to jump to that moment. Below, each room gets the share of the day when it is bright enough without a lamp, from overcast to clear sky, over the year, winter or summer. The floor shows the average hours of direct sun per day.
+
 **FR / EN**, at the top right, switches language. The first visit follows the browser's language, and the choice is then remembered.
 
 Things that cast shadows:
@@ -80,7 +82,7 @@ Everything is computed in the browser; plans and models are never sent anywhere.
 - Many buildings have no height in OpenStreetMap. They get the median height of known neighbours, or 6 m.
 - Trees block all light, even in winter. Trees in OpenStreetMap are not used.
 - Forest is painted on the plan, not on an imported model.
-- Hours of sun assume a clear sky; there is no weather data.
+- Hours of sun assume a clear sky; there is no weather data. **Year** therefore gives a range, from overcast to clear sky.
 - Lux values are an order of magnitude. Altitude has no effect on the strength of the sun.
 - An imported 3D model is not kept once the page is closed. The rooms drawn on it are: they come back when you import a file with the same name.
 
