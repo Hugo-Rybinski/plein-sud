@@ -45,11 +45,26 @@ export class View3D {
     this.ctl.maxPolarAngle = Math.PI * 0.495; this.ctl.addEventListener('change', () => { this.surface(); this.render(); });
     new ResizeObserver(() => this.resize()).observe(host);
     const el = this.renderer.domElement;
+    // Écouté avant OrbitControls, pour que la vue ne tourne pas quand on saisit la maison.
+    host.addEventListener('pointerdown', (e) => {
+      if (!this.mover || e.button !== 0 || !e.isPrimary) return;
+      const at = this.grab(e); if (!at) return;
+      this.ctl.enabled = false; this.held = { at, x: 0, z: 0 }; host.setPointerCapture(e.pointerId); el.style.cursor = 'grabbing';
+    }, true);
+    host.addEventListener('pointermove', (e) => {
+      if (!this.mover) return;
+      const h = this.held; if (!h) { if (!e.buttons) el.style.cursor = this.grab(e) ? 'grab' : 'pointer'; return; }
+      // Le point saisi reste sous le pointeur, à la même hauteur.
+      const q = this.ray(e).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -h.at.y), new THREE.Vector3()); if (!q || q.distanceTo(this.cam.position) > 1500) return;
+      const dx = q.x - h.at.x, dz = q.z - h.at.z; h.x += dx; h.z += dz; this.slide(dx, dz);
+    });
+    const drop = () => { const h = this.held; if (!h) return; this.held = null; this.press = null; this.ctl.enabled = true; el.style.cursor = 'grab'; if (Math.hypot(h.x, h.z) > 0.01) this.mover?.(h.x, h.z); };
+    host.addEventListener('pointerup', drop); host.addEventListener('pointercancel', drop);
     el.addEventListener('pointerdown', (e) => { this.press = e.button === 0 && e.isPrimary ? { x: e.clientX, y: e.clientY } : null; });
     el.addEventListener('pointermove', (e) => { if (this.tracer && !e.buttons) { const a = this.aim(e); this.tracer.move(a?.q ?? null, a?.tol ?? 0); } });
     el.addEventListener('pointerleave', () => this.tracer?.move(null, 0));
     // Un clic pose un angle ; un glissement tourne la vue comme d'habitude.
-    el.addEventListener('pointerup', (e) => { const p = this.press; this.press = null; if (!this.tracer || !p || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 5) return; const a = this.aim(e); if (a) this.tracer.click(a.q, a.tol); });
+    el.addEventListener('pointerup', (e) => { const p = this.press; this.press = null; if (this.mover && !this.held && p && Math.hypot(e.clientX - p.x, e.clientY - p.y) <= 5) { this.putAt(e); return; } if (!this.tracer || !p || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 5) return; const a = this.aim(e); if (a) this.tracer.click(a.q, a.tol); });
   }
   private resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); this.render(); }
   render() { if (this.pending) return; this.pending = true; requestAnimationFrame(() => { this.pending = false; if (this.host.clientWidth) this.renderer.render(this.scene, this.cam); }); }
@@ -61,10 +76,30 @@ export class View3D {
     this.cam.position.set(c.x + r * 0.7 * k, c.y + r * 2.4 * k, c.z + r * 1.7 * k); this.ctl.update(); this.render();
   }
 
+  private ray(e: PointerEvent) { const r = this.renderer.domElement.getBoundingClientRect(), c = new THREE.Raycaster(); c.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), this.cam); return c; }
+  private mover: ((dx: number, dz: number) => void) | null = null; private held: { at: THREE.Vector3; x: number; z: number } | null = null;
+  /** Active le déplacement de la maison sur le terrain ; done reçoit le trajet, en mètres du plan, une fois la maison lâchée. */
+  moving(done: ((dx: number, dz: number) => void) | null) { this.mover = done; this.held = null; this.ctl.enabled = true; this.renderer.domElement.style.cursor = ''; }
+  /** Point de la maison sous le pointeur, avec une marge pour la saisir même de loin. */
+  private grab(e: PointerEvent) {
+    const m = (this.cam.position.distanceTo(this.box.getCenter(new THREE.Vector3())) * 2 * Math.tan((this.cam.fov * Math.PI) / 360) * 10) / this.host.clientHeight;
+    return this.ray(e).ray.intersectBox(this.box.clone().expandByScalar(m), new THREE.Vector3());
+  }
+  private putAt(e: PointerEvent) {
+    const q = this.ray(e).intersectObject(this.land ?? this.ground)[0]?.point; if (!q) return;
+    const c = this.box.getCenter(new THREE.Vector3()), x = q.x - c.x, z = q.z - c.z; this.slide(x, z); this.mover?.(x, z);
+  }
+  /** Avance la maison de (dx, dz) à l'écran. Elle reste à l'origine de la scène : c'est le terrain et la caméra qui reculent ensemble. */
+  slide(dx: number, dz: number) {
+    for (const o of [this.mapMesh, this.land, this.near, this.trees, this.cam, ...this.house.children.filter((c) => c.userData.fixed)]) if (o) { o.position.x -= dx; o.position.z -= dz; }
+    this.ctl.target.x -= dx; this.ctl.target.z -= dz; this.slid.x += dx; this.slid.z += dz; this.ctl.update(); this.render();
+  }
+  /** Recul du terrain depuis qu'il a été posé. */
+  private slid = { x: 0, z: 0 };
+
   private aim(e: PointerEvent) {
     const t = this.tracer, r = this.renderer.domElement.getBoundingClientRect(); if (!t || !this.model) return null;
-    const cast = new THREE.Raycaster(); cast.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), this.cam);
-    const q = this.model.pick(cast.ray, t.top, t.floor); if (!q) return null;
+    const cast = this.ray(e), q = this.model.pick(cast.ray, t.top, t.floor); if (!q) return null;
     const d = this.cam.position.distanceTo(new THREE.Vector3(q.x, t.floor, q.y));
     return { q, tol: (d * 2 * Math.tan((this.cam.fov * Math.PI) / 360) * 12) / r.height };
   }
@@ -108,13 +143,13 @@ export class View3D {
       this.land = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#c3cfba', roughness: 1, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 4 }));
       this.land.receiveShadow = this.land.castShadow = true; this.land.position.set(x, this.level, z); this.land.rotation.y = (-north * Math.PI) / 180; this.scene.add(this.land);
     }
-    this.lift = lift; this.settle(h ? Math.min(...h) : 0); this.surface(); this.render();
+    this.slid = { x: 0, z: 0 }; this.lift = lift; this.settle(h ? Math.min(...h) : 0); this.surface(); this.render();
   }
   private low = 0; private lift: (x: number, z: number) => number = () => 0;
   /** Garde la caméra au-dessus du terrain, sinon on passe sous la montagne en tournant. */
   private surface() {
     if (!this.land) return;
-    const c = this.cam.position, y = this.level + this.lift(c.x, c.z) + 2;
+    const c = this.cam.position, y = this.level + this.lift(c.x + this.slid.x, c.z + this.slid.z) + 2;
     if (c.y < y - 0.01) { c.y = y; this.ctl.update(); }
   }
   private settle(low = this.low) { this.low = low; this.ground.position.y = this.level + (this.land ? low - 0.5 : 0); if (this.land) this.land.position.y = this.level; }
@@ -198,7 +233,7 @@ export class View3D {
     };
     for (const w of p.walls) {
       const len = wallLength(w), th = wallThickness(p, w); if (len < 0.05) continue;
-      if (w.kind === 'obstacle') { add(w, 0, len, -p.elevation, (w.height ?? 6) - p.elevation, th, obst); continue; }
+      if (w.kind === 'obstacle') { add(w, 0, len, -p.elevation, (w.height ?? 6) - p.elevation, th, obst); this.house.children.at(-1)!.userData.fixed = true; continue; }
       // Les murs débordent d'une demi-épaisseur pour fermer les angles.
       const top = wallTop(p, w, roofs); if (top > H + 0.01) add(w, -th / 2, len + th / 2, H, top, th, upper);
       const ops = p.openings.filter((o) => o.wall === w.id).sort((a, b) => a.pos - b.pos);

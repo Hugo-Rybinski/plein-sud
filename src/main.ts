@@ -111,7 +111,7 @@ let bearing = 0;
 function aimName() { const o = $<HTMLSelectElement>('#aim-dir').selectedOptions[0]; return o?.value ? o.textContent! : `${bearing}°`; }
 const lux = (v: number) => fmt(v < 100 ? Math.round(v) : v < 1000 ? Math.round(v / 10) * 10 : Math.round(v / 100) * 100);
 
-function snapshot() { undo.push(JSON.stringify({ ...p, moved: editor.tool === 'house', plan: p.plan ? { ...p.plan, src: '' } : null })); if (undo.length > 60) undo.shift(); $<HTMLButtonElement>('#undo').disabled = false; }
+function snapshot(moved = tab === 'plan' && editor.tool === 'house') { undo.push(JSON.stringify({ ...p, moved, plan: p.plan ? { ...p.plan, src: '' } : null })); if (undo.length > 60) undo.shift(); $<HTMLButtonElement>('#undo').disabled = false; }
 function doUndo() {
   const s = undo.pop(); if (!s) return;
   const q = JSON.parse(s) as Project & { moved: boolean }, src = p.plan?.src;
@@ -120,7 +120,7 @@ function doUndo() {
   if (q.plan && src && p.plan) p.plan = { ...q.plan, src, opacity: p.plan.opacity };
   $<HTMLButtonElement>('#undo').disabled = !undo.length;
   editor.select(null);
-  if (q.moved) { const [e, s] = offset(p, q), a = planDir(Math.PI / 2, p.north), b = planDir(Math.PI, p.north); editor.shift(e * a[0] + s * b[0], e * a[1] + s * b[1]); setPlace(q.lat, q.lon); }
+  if (q.moved) { const [e, s] = offset(p, q), a = planDir(Math.PI / 2, p.north), b = planDir(Math.PI, p.north); const x = e * a[0] + s * b[0], y = e * a[1] + s * b[1]; if (tab === '3d') view?.slide(x, y); else editor.shift(x, y); setPlace(q.lat, q.lon); }
   geometry(true);
 }
 
@@ -332,6 +332,7 @@ function drawZones() { view?.setOutlines(model ? zones().filter(shown).map((z) =
 /** Commence, poursuit ou arrête le tracé d'une pièce. */
 function tracing(on: boolean) {
   if (on && model && model.level === null && model.levels.length) setLevel(0);
+  if (on && shifting) setShifting(false);
   draft = on && model ? [] : null; $('#zone').setAttribute('aria-pressed', String(!!draft)); hint();
   if (!draft || !model) { view?.trace(null); return; }
   const m = model, pen = (q: P | null, close = false) => view?.setPen([...draft!, ...(q ? [q] : [])], m.floor, close);
@@ -421,7 +422,7 @@ function hint(t: Tool = editor.tool) {
     map: L('Glissez la carte pour amener votre maison sous le plan, arbres et obstacles compris. Molette pour zoomer, « Tourner la maison » pour aligner.', 'Drag the map to bring your house under the plan, trees and obstacles included. Scroll to zoom, “Turn the house” to align.'),
     scale: L('Cliquez deux points dont vous connaissez la distance réelle, par exemple les deux bouts d\'une cote.', 'Click two points whose real distance you know, such as both ends of a dimension line.'),
   };
-  $('#hint').textContent = tab === 'plan' ? T[t] : !draft ? '' : draft.length < 3 ? L("Cliquez les angles de la pièce, sur les murs. Glissez pour tourner la vue, Échap pour arrêter.", 'Click the corners of the room, on the walls. Drag to turn the view, Esc to stop.') : L('Cliquez le premier angle, ou appuyez sur Entrée, pour fermer la pièce. Retour arrière efface le dernier.', 'Click the first corner, or press Enter, to close the room. Backspace removes the last one.');
+  $('#hint').textContent = tab === 'plan' ? T[t] : shifting ? L('Glissez la maison à sa place, ou cliquez là où la poser. Glissez à côté pour tourner la vue. Ctrl+Z pour annuler, Échap pour arrêter.', 'Drag the house into place, or click where to put it. Drag elsewhere to turn the view. Ctrl+Z to undo, Esc to stop.') : !draft ? '' : draft.length < 3 ? L("Cliquez les angles de la pièce, sur les murs. Glissez pour tourner la vue, Échap pour arrêter.", 'Click the corners of the room, on the walls. Drag to turn the view, Esc to stop.') : L('Cliquez le premier angle, ou appuyez sur Entrée, pour fermer la pièce. Retour arrière efface le dernier.', 'Click the first corner, or press Enter, to close the room. Backspace removes the last one.');
 }
 function syncForm() {
   inp('gps').value = `${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}`; inp('date').value = p.date;
@@ -430,7 +431,7 @@ function syncForm() {
   $('#gps-note').textContent = `${L('Heure locale :', 'Local time:')} ${timezone(p.lat, p.lon).replace(/_/g, ' ')}${isDst(p.date, timezone(p.lat, p.lon)) ? L(', heure d\'été', ', daylight saving') : ''}`;
   const n = ((p.north % 360) + 360) % 360; inp('north').value = String(Math.round(n)); $('#needle').setAttribute('transform', `rotate(${n})`); $('#dial').setAttribute('aria-valuenow', String(Math.round(n)));
   $('#plan-box').hidden = !p.plan; if (p.plan) inp('opacity').value = String(p.plan.opacity);
-  $('#model-box').hidden = !model; $('#aim-box').hidden = !!model; $('#zone').hidden = !model || tab !== '3d'; $('#tools').hidden = tab !== 'plan'; $('#zoom').hidden = false;
+  $('#model-box').hidden = !model; $('#aim-box').hidden = !!model; $('#zone').hidden = !model || tab !== '3d'; $('#shift').hidden = !mapOn || tab !== '3d'; if (shifting && $('#shift').hidden) setShifting(false); $('#tools').hidden = tab !== 'plan'; $('#zoom').hidden = false;
   levelBar();
   $('#osm').hidden = !mapOn && !nearOn; $('#contours').hidden = !mapOn; $('#contours').setAttribute('aria-pressed', String(contours)); $('#dem').hidden = !(mapOn && contours) && !nearOn && !reliefOn; $('#relief').setAttribute('aria-pressed', String(reliefOn)); $('#near').setAttribute('aria-pressed', String(nearOn)); nearNote(); $('#map').setAttribute('aria-pressed', String(mapOn)); $('[data-tool=map]').hidden = $('[data-tool=house]').hidden = !mapOn;
   const seasons = L('Printemps Été Automne Hiver', 'Spring Summer Autumn Winter').split(' '), y = p.date.slice(0, 4), S = p.lat >= 0 ? seasons : [...seasons.slice(2), ...seasons.slice(0, 2)], n365 = yearDays();
@@ -572,6 +573,14 @@ function moveHouse(dx: number, dy: number, final: boolean) {
   moveMap(dx * e[0] + dy * e[1], dx * n[0] + dy * n[1], false);
   if (final) { moveMap(0, 0, true); geometry(true); }
 }
+/** Le même outil dans la vue 3D, seul moyen de placer à la main un modèle importé. */
+let shifting = false;
+function setShifting(on: boolean) {
+  if (on && draft) tracing(false);
+  shifting = on; $('#shift').setAttribute('aria-pressed', String(on)); hint();
+  view?.moving(on ? (dx, dy) => { snapshot(true); moveHouse(dx, dy, true); } : null);
+}
+$('#shift').addEventListener('click', () => setShifting(!shifting));
 $('#map').addEventListener('click', () => { setMapOn(!mapOn); if (mapOn && tab === 'plan') { editor.setTool('house'); editor.zoomAt(0.3); } });
 $('#contours').addEventListener('click', () => { contours = !contours; localStorage.setItem('plein-sud-courbes', contours ? '1' : '0'); if (contours) retryHeights(); syncForm(); editor.draw(); groundMap(); });
 onHeightFailure(() => toast(L('Les altitudes ne se chargent pas : les courbes de niveau seront incomplètes. Vérifiez la connexion, puis réactivez-les.', 'Elevations are not loading, so contour lines will be incomplete. Check your connection, then turn them on again.')));
@@ -702,6 +711,7 @@ window.addEventListener('keydown', (e) => {
   if ($<HTMLDialogElement>('#dlg').open || (isField(e.target) && !(e.target instanceof HTMLButtonElement))) return;
   const back = () => { draft!.pop(); view?.setPen(draft!, model?.floor ?? 0); hint(); };
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (draft?.length) back(); else { doUndo(); drawZones(); } }
+  else if (shifting && e.key === 'Escape') setShifting(false);
   else if (draft && e.key === 'Escape') { if (draft.length) tracing(true); else tracing(false); }
   else if (draft && e.key === 'Enter' && !(e.target instanceof HTMLButtonElement && e.target.id !== 'zone')) { if (draft.length > 2) { e.preventDefault(); void closeZone(); } }
   else if (draft && (e.key === 'Backspace' || e.key === 'Delete')) { e.preventDefault(); back(); }
